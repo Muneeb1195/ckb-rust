@@ -398,8 +398,15 @@ fn key_id_for_bit(bit: usize, keymap: Option<&Keymap>) -> Option<String> {
         }
     }
     match bit {
+        102 => Some("mute".into()),
+        103 => Some("volup".into()),
+        104 => Some("voldn".into()),
         113 => Some("light".into()),
         114 => Some("lock".into()),
+        123 => Some("stop".into()),
+        124 => Some("play".into()),
+        125 => Some("next".into()),
+        126 => Some("prev".into()),
         128 => Some("profswitch".into()),
         131 => Some("g1".into()),
         132 => Some("g2".into()),
@@ -772,6 +779,9 @@ impl InputRouter {
             }
         }
         self.with_emitter(|em| em.emit_key_raw(code, value));
+        if value == 1 && matches!(code, 113..=115) {
+            self.schedule_volume_refresh(50);
+        }
     }
 
     pub fn config(&self) -> BindingsConfig {
@@ -931,6 +941,13 @@ impl InputRouter {
         match key_id {
             "ctrlwheelb" => self.cycle_wheel_profile(),
             "profswitch" => self.cycle_profile(),
+            "mute" => self.dispatch_system(SystemAction::Mute),
+            "volup" => self.dispatch_system(SystemAction::VolumeUp),
+            "voldn" => self.dispatch_system(SystemAction::VolumeDown),
+            "stop" => self.dispatch_system(SystemAction::Stop),
+            "prev" => self.dispatch_system(SystemAction::PrevTrack),
+            "play" => self.dispatch_system(SystemAction::PlayPause),
+            "next" => self.dispatch_system(SystemAction::NextTrack),
             "light" => {
                 let cur = self.engine.current_brightness_percent();
                 let next = match cur {
@@ -1017,7 +1034,10 @@ impl InputRouter {
     fn dispatch_system(&self, action: SystemAction) {
         if let Some(code) = system_action_key_code(action) {
             self.with_emitter(|em| em.tap_key(code));
-            if action == SystemAction::Mute {
+            if matches!(
+                action,
+                SystemAction::Mute | SystemAction::VolumeUp | SystemAction::VolumeDown
+            ) {
                 self.schedule_volume_refresh(50);
             }
             return;
@@ -1189,5 +1209,17 @@ mod tests {
             WheelLevelSource::KeyboardBrightness
         );
         assert_eq!(wheel_level_source(&profiles[2]), WheelLevelSource::None);
+    }
+
+    #[test]
+    fn media_and_volume_roller_bits_map_correctly() {
+        let km = Keymap::by_name("k100").unwrap();
+        assert_eq!(key_id_for_bit(102, Some(km)).as_deref(), Some("mute"));
+        assert_eq!(key_id_for_bit(103, Some(km)).as_deref(), Some("volup"));
+        assert_eq!(key_id_for_bit(104, Some(km)).as_deref(), Some("voldn"));
+        assert_eq!(key_id_for_bit(123, Some(km)).as_deref(), Some("stop"));
+        assert_eq!(key_id_for_bit(124, Some(km)).as_deref(), Some("play"));
+        assert_eq!(key_id_for_bit(125, Some(km)).as_deref(), Some("next"));
+        assert_eq!(key_id_for_bit(126, Some(km)).as_deref(), Some("prev"));
     }
 }
