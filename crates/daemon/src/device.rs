@@ -56,6 +56,10 @@ impl<T: Transport> BragiDevice<T> {
         &self.transport
     }
 
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
     fn exchange(&mut self, request: Vec<u8>) -> Result<Vec<u8>, Error> {
         self.transport.send(&request)?;
         // The IN endpoint interleaves command responses with input events
@@ -136,13 +140,11 @@ mod tests {
 
     #[test]
     fn get_returns_property_value() {
-        let mut fake = FakeTransport::default();
         let req = Codec::jumbo().get(bragi::property::POLLRATE);
         let mut resp = vec![0u8; req.len()];
         resp[1] = bragi::command::GET;
         resp[3] = 0x04;
-        fake = FakeTransport::new(vec![resp]);
-        let mut dev = BragiDevice::new(fake);
+        let mut dev = BragiDevice::new(FakeTransport::new(vec![resp]));
         assert_eq!(dev.get(bragi::property::POLLRATE).unwrap(), 4);
     }
 

@@ -125,7 +125,23 @@ Design answers:
 - Profile parser tested against a corpus of real `.ckb` files.
 - Wayland-first (portal APIs, libinput), X11 only where unavoidable.
 
-## 10. Milestones
+## 10. Bragi / K100 protocol notes
+
+- The K100's lighting interface is interface 1 (EP `0x04`/`0x84`); lighting
+  handle `0` is unsupported, so software lighting uses the alt-lighting
+  resource (`0x22`) with a 2-byte header followed by interleaved RGB.
+- In software mode the keyboard streams key-state reports on the auxiliary
+  vendor input interface 2 (EP `0x83`). The endpoint must be drained
+  continuously while a software effect is active, or typing fills its buffer
+  and wedges the firmware until replug. The transport claims interface 2
+  alongside interface 1 and drains it on a background thread; interface 0
+  (keyboard) and 3 (mouse) stay with the kernel so typing keeps working.
+- The engine only writes changed frames, preserves the user's brightness,
+  and retries a lost device with backoff. Best-effort USB reset is attempted
+  on loss, but a fully wedged K100 firmware normally needs a physical replug
+  if it ever hangs.
+
+## 11. Milestones
 
 - **M0** - workspace, device tables for K100, Bragi protocol, lighting + polling.
 - **M1** - effect engine (layers, static effects), profile save/load, D-Bus API.
@@ -134,7 +150,7 @@ Design answers:
 - **M4** - legacy + bragi protocols: older keyboards, wireless mice/receivers.
 - **M5** - Tauri GUI.
 
-## 11. Licensing
+## 12. Licensing
 
 Porting ckb-next data and protocol encodings makes this project GPL-2.0. The
 GUI and daemon are distributed under the same license.

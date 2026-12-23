@@ -30,8 +30,7 @@ fn enumerate() -> Vec<&'static DeviceEntry> {
     found
 }
 
-/// Read-only bring-up: open the device and read identity properties.
-fn probe() -> Result<(), Box<dyn std::error::Error>> {
+fn open_k100() -> Result<BragiDevice<UsbTransport>, Box<dyn std::error::Error>> {
     let entry = find(0x1b1c, 0x1bc5).ok_or("K100 not in device table")?;
     let transport = UsbTransport::open(entry.vid, entry.pid)?;
     println!(
@@ -39,7 +38,12 @@ fn probe() -> Result<(), Box<dyn std::error::Error>> {
         entry.name,
         transport.interface()
     );
-    let mut dev = BragiDevice::new(transport);
+    Ok(BragiDevice::new(transport))
+}
+
+/// Read-only bring-up: open the device and read identity properties.
+fn probe() -> Result<(), Box<dyn std::error::Error>> {
+    let mut dev = open_k100()?;
     let app = dev.get(property::APP_VER)?;
     let bld = dev.get(property::BLD_VER)?;
     let vid = dev.get(property::VID)?;
@@ -47,6 +51,23 @@ fn probe() -> Result<(), Box<dyn std::error::Error>> {
     println!("app version: 0x{app:04x}");
     println!("bootloader:  0x{bld:04x}");
     println!("reported id: {vid:04x}:{pid:04x}");
+    if let Ok(mode) = dev.get(property::MODE) {
+        println!("mode:        {mode}");
+    }
+    if let Ok(rate) = dev.get(property::POLLRATE) {
+        println!("pollrate:    {rate}");
+    }
+    if let Ok(b) = dev.get(property::BRIGHTNESS) {
+        println!("brightness:  {b}");
+    }
+    Ok(())
+}
+
+/// Put the keyboard back into hardware lighting mode.
+fn set_mode(mode: u16) -> Result<(), Box<dyn std::error::Error>> {
+    let mut dev = open_k100()?;
+    dev.set(property::MODE, mode)?;
+    println!("mode set to {mode}");
     Ok(())
 }
 
@@ -55,6 +76,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--probe") {
         return probe();
+    }
+    if args.iter().any(|a| a == "--hardware") {
+        return set_mode(1);
     }
     if let Some(pos) = args.iter().position(|a| a == "--lighting-test") {
         let secs = args

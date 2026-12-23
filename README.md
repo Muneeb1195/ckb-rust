@@ -52,7 +52,19 @@ ckb effect off
 ```
 
 `ckb-daemon --probe` reads the device identity without starting the service;
-`ckb-daemon --lighting-test 8` applies a rainbow for 8 seconds and restores.
+`ckb-daemon --lighting-test 8` applies a rainbow for 8 seconds and restores;
+`ckb-daemon --hardware` returns the keyboard to its hardware lighting mode
+(for example after the daemon was killed while an effect was running).
+
+**K100 firmware note:** in software lighting mode the K100 sends key-state
+reports on its auxiliary vendor input interface (interface 2, endpoint
+`0x83`) in addition to the normal keyboard interface. If that endpoint is not
+read, its buffer fills as you type and the firmware wedges: lights and all
+input freeze until the keyboard is physically replugged. The USB transport
+claims that interface and drains it in a background thread whenever a
+software effect is active. Upstream ckb-next avoids the same hang by reading
+all of the keyboard's interrupt-IN endpoints. Any future transport or device
+backend must keep this requirement in mind.
 
 Device access needs the udev rule in `packaging/udev` (installed as
 `/etc/udev/rules.d/70-ckb-parity.rules`).

@@ -13,6 +13,12 @@ use std::collections::VecDeque;
 pub trait Transport {
     fn send(&mut self, packet: &[u8]) -> Result<(), TransportError>;
     fn recv(&mut self, len: usize) -> Result<Vec<u8>, TransportError>;
+
+    /// Reset the underlying USB device. Used to recover a device whose
+    /// firmware has wedged and stopped answering packets.
+    fn reset(&mut self) -> Result<(), TransportError> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
