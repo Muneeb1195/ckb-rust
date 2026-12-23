@@ -5,5 +5,7 @@
 
 pub mod device;
 pub mod effects;
+pub mod lighting;
 pub mod service;
 pub mod transport;
+pub mod usb;

@@ -2,8 +2,14 @@
 //!
 //! The daemon never links a GUI toolkit. Frontends talk to it through
 //! `org.ckb.Daemon1` on `/org/ckb/Daemon`.
+//!
+//! `ckb-daemon --probe` talks to the device directly (read-only) and prints
+//! its identity - useful for bring-up without the D-Bus service.
 
+use ckb_daemon::device::BragiDevice;
 use ckb_daemon::service::{DeviceInfo, Manager};
+use ckb_daemon::usb::UsbTransport;
+use ckb_devices::protocol::bragi::property;
 use ckb_devices::{find, DeviceEntry};
 
 fn enumerate() -> Vec<&'static DeviceEntry> {
@@ -24,8 +30,40 @@ fn enumerate() -> Vec<&'static DeviceEntry> {
     found
 }
 
+/// Read-only bring-up: open the device and read identity properties.
+fn probe() -> Result<(), Box<dyn std::error::Error>> {
+    let entry = find(0x1b1c, 0x1bc5).ok_or("K100 not in device table")?;
+    let transport = UsbTransport::open(entry.vid, entry.pid)?;
+    println!(
+        "opened {} on interface {}",
+        entry.name,
+        transport.interface()
+    );
+    let mut dev = BragiDevice::new(transport);
+    let app = dev.get(property::APP_VER)?;
+    let bld = dev.get(property::BLD_VER)?;
+    let vid = dev.get(property::VID)?;
+    let pid = dev.get(property::PID)?;
+    println!("app version: 0x{app:04x}");
+    println!("bootloader:  0x{bld:04x}");
+    println!("reported id: {vid:04x}:{pid:04x}");
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--probe") {
+        return probe();
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--lighting-test") {
+        let secs = args
+            .get(pos + 1)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(10);
+        return ckb_daemon::lighting::run_real(std::time::Duration::from_secs(secs));
+    }
+
     let attached = enumerate();
     if attached.is_empty() {
         println!("no supported Corsair devices found");

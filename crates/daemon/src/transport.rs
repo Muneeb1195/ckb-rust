@@ -13,6 +13,14 @@ pub trait Transport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportError(pub String);
 
+impl std::fmt::Display for TransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TransportError {}
+
 /// Scripted transport: returns queued responses in order and records what was
 /// sent. When no response is queued it acknowledges the request.
 #[derive(Default)]

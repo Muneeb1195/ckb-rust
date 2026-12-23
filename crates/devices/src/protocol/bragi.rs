@@ -262,6 +262,14 @@ pub fn lighting_payload_alt(colors: &[[u8; 3]]) -> Vec<u8> {
     colors.iter().flatten().copied().collect()
 }
 
+/// Alt-lighting payload as ckb-next sends it: a 2-byte header (0x12, 0x00)
+/// followed by interleaved RGB. See `updatergb_alt_bragi` in `led_bragi.c`.
+pub fn lighting_payload_alt_headed(colors: &[[u8; 3]]) -> Vec<u8> {
+    let mut out = vec![0x12, 0x00];
+    out.extend(lighting_payload_alt(colors));
+    out
+}
+
 #[cfg(test)]
 mod lighting_tests {
     use super::*;
@@ -276,6 +284,10 @@ mod lighting_tests {
     fn alt_layout_is_interleaved() {
         let colors = [[1, 2, 3], [4, 5, 6]];
         assert_eq!(lighting_payload_alt(&colors), vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(
+            lighting_payload_alt_headed(&colors),
+            vec![0x12, 0x00, 1, 2, 3, 4, 5, 6]
+        );
     }
 
     #[test]
