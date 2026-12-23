@@ -732,10 +732,18 @@ function formatAction(action) {
   }
 }
 
+function isRemappableKey(k) {
+  if (!k) return false;
+  if (k.zone === "edge" || k.zone === "logo") return false;
+  if (k.zone === "wheel" && k.id !== "ctrlwheelb") return false;
+  return true;
+}
+
 function buildKeysKeyboard() {
   renderKeymapGrid($("keys-keyboard"), state.keymap, {
     dataAttr: "bindKey",
     extraClasses: (k) => {
+      if (!isRemappableKey(k)) return " non-bindable";
       const bound = state.bindings[k.id] ? " bound" : "";
       const sel = k.id === state.selectedBindKey ? " selected" : "";
       return `${bound}${sel}`;
@@ -1718,7 +1726,9 @@ function bindEvents() {
 
   $("keys-keyboard").addEventListener("click", (ev) => {
     const keyEl = ev.target.closest("[data-bind-key]");
-    if (keyEl) loadBindEditor(keyEl.dataset.bindKey);
+    if (keyEl && !keyEl.classList.contains("non-bindable")) {
+      loadBindEditor(keyEl.dataset.bindKey);
+    }
   });
   $("bind-key-pills").addEventListener("click", (ev) => {
     const btn = ev.target.closest("[data-bind-key]");

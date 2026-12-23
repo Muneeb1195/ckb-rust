@@ -2095,6 +2095,12 @@ output {
   margin-bottom: 14px;
 }
 
+.keys-kb-wrap .key.key-abs.non-bindable {
+  pointer-events: none;
+  opacity: 0.22;
+  cursor: default;
+}
+
 .keys-kb-wrap .key.key-abs.bound::after {
   content: "";
   position: absolute;
