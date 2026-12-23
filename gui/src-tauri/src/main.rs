@@ -402,6 +402,8 @@ async fn import_ckb_profile(
 struct StatePayload {
     effect: String,
     brightness_pct: u8,
+    wheel_mode: String,
+    win_lock: bool,
 }
 
 fn spawn_state_listener(app: tauri::AppHandle) {
@@ -427,12 +429,16 @@ fn spawn_state_listener(app: tauri::AppHandle) {
         })
         .await
         {
-            if let Ok((effect, brightness_pct)) = msg.body().deserialize::<(String, u8)>() {
+            if let Ok((effect, brightness_pct, wheel_mode, win_lock)) =
+                msg.body().deserialize::<(String, u8, String, bool)>()
+            {
                 let _ = app.emit(
                     "daemon-state",
                     StatePayload {
                         effect,
                         brightness_pct,
+                        wheel_mode,
+                        win_lock,
                     },
                 );
             }

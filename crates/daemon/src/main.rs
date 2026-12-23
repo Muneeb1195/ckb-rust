@@ -123,7 +123,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut keymaps = std::collections::HashMap::new();
     let mut primary_engine = None;
     let mut active_id = String::new();
-    let mut router = None;
+    let mut router: Option<Arc<InputRouter>> = None;
+    let mut _grab_guard = None;
+    let (state_tx, mut state_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
 
     if args.iter().any(|a| a == "--engine") {
         let mut bragi_entries: Vec<&'static DeviceEntry> = attached
@@ -161,6 +163,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     BindingStore::user_default(),
                     ProfileStore::user_default(),
                 ));
+                let tx_notify = state_tx.clone();
+                input_router.set_state_notifier(Arc::new(move || {
+                    let _ = tx_notify.send(());
+                }));
+                if !args.iter().any(|a| a == "--no-grab") {
+                    _grab_guard = input_router.start_evdev_grab();
+                }
                 let _ = router_slot.set(input_router.clone());
                 router = Some(input_router);
                 primary_engine = Some(handle.clone());
@@ -168,6 +177,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 engines.insert(id, handle);
             } else {
                 engines.insert(id, ckb_daemon::engine::spawn(entry.vid, entry.pid));
+            }
+        }
+        // Restore last active effect/brightness so software mode, wheel ring,
+        // G-keys, and Win-Lock work immediately at login.
+        if let (Some(saved), Some(primary)) = (ckb_daemon::engine::load_last_state(), &primary_engine)
+        {
+            if let Some(spec) = ckb_daemon::engine::EffectSpec::parse(&saved.effect) {
+                if spec != ckb_daemon::engine::EffectSpec::Off {
+                    let _ = primary.set(spec);
+                    let _ = primary.brightness_percent(saved.brightness_pct);
+                }
             }
         }
         println!(
@@ -181,11 +201,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         true,
         engines.clone(),
         keymaps,
-        router,
+        router.clone(),
         active_id,
     );
     conn.object_server().at("/org/ckb/Daemon", manager).await?;
     println!("ckb-daemon listening on org.ckb.Daemon");
+
+    // Forward hardware-button state changes (light, lock, wheel, profile) to D-Bus.
+    if let (Some(primary), Some(input_router)) = (primary_engine.clone(), router.clone()) {
+        let conn_sig = conn.clone();
+        tokio::spawn(async move {
+            let Ok(iface_ref) = conn_sig
+                .object_server()
+                .interface::<_, Manager>("/org/ckb/Daemon")
+                .await
+            else {
+                return;
+            };
+            while state_rx.recv().await.is_some() {
+                let effect = primary.current();
+                let pct = primary.current_brightness_percent();
+                let wheel = input_router.config().wheel_mode.as_str().to_string();
+                let lock = input_router.win_lock();
+                ckb_daemon::engine::save_last_state(&effect, pct);
+                let _ =
+                    Manager::state_changed(iface_ref.signal_emitter(), &effect, pct, &wheel, lock)
+                        .await;
+            }
+        });
+    }
 
     let shutdown = Arc::new(tokio::sync::Notify::new());
     if !args.iter().any(|a| a == "--no-tray") {
@@ -206,13 +250,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Graceful shutdown so every engine can restore hardware mode.
+    // Graceful shutdown: always release evdev grab before restoring hardware mode.
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {},
         _ = sigterm.recv() => {},
         _ = shutdown.notified() => {},
     }
+    drop(_grab_guard);
     for (_, handle) in engines {
         handle.shutdown();
     }

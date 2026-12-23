@@ -7,21 +7,23 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use ckb_devices::keymap::Keymap;
 use ckb_devices::protocol::bragi::{self, InputReport};
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{EffectSpec, EngineHandle};
+use crate::engine::{EffectSpec, EngineHandle, Indicators};
 use crate::profiles::ProfileStore;
+use crate::reactive::find_keyboard_event;
 
 const MAX_MACRO_STEPS: usize = 256;
 const MAX_MACRO_DELAY_MS: u32 = 5_000;
@@ -36,6 +38,7 @@ pub enum WheelMode {
     Scroll,
     Track,
     Zoom,
+    AppSwitch,
 }
 
 impl WheelMode {
@@ -46,6 +49,7 @@ impl WheelMode {
             WheelMode::Scroll => "scroll",
             WheelMode::Track => "track",
             WheelMode::Zoom => "zoom",
+            WheelMode::AppSwitch => "app_switch",
         }
     }
 
@@ -56,6 +60,7 @@ impl WheelMode {
             "scroll" => Some(WheelMode::Scroll),
             "track" | "media" => Some(WheelMode::Track),
             "zoom" => Some(WheelMode::Zoom),
+            "app_switch" | "apps" | "switcher" => Some(WheelMode::AppSwitch),
             _ => None,
         }
     }
@@ -66,7 +71,20 @@ impl WheelMode {
             WheelMode::Brightness => WheelMode::Scroll,
             WheelMode::Scroll => WheelMode::Track,
             WheelMode::Track => WheelMode::Zoom,
-            WheelMode::Zoom => WheelMode::Volume,
+            WheelMode::Zoom => WheelMode::AppSwitch,
+            WheelMode::AppSwitch => WheelMode::Volume,
+        }
+    }
+
+    /// Distinct RGB color rendered on the K100's 8-LED Control Wheel ring.
+    pub fn ring_color(self) -> [u8; 3] {
+        match self {
+            WheelMode::Volume => [0, 210, 255],
+            WheelMode::Brightness => [255, 235, 180],
+            WheelMode::Scroll => [50, 230, 130],
+            WheelMode::Track => [170, 90, 255],
+            WheelMode::Zoom => [255, 140, 40],
+            WheelMode::AppSwitch => [255, 77, 141],
         }
     }
 }
@@ -89,6 +107,9 @@ pub enum Action {
     Key { code: u16 },
     Combo { codes: Vec<u16> },
     Macro { steps: Vec<MacroStep> },
+    Text { text: String },
+    Command { command: String },
+    MouseButton { button: u16 },
     SwitchProfile { name: String },
     CycleProfile,
     BrightnessStep { delta: i8 },
@@ -195,13 +216,19 @@ const SYN_REPORT: u16 = 0x00;
 const REL_WHEEL: u16 = 0x08;
 const BUS_USB: u16 = 0x03;
 
+const KEY_TAB: u16 = 15;
 const KEY_MINUS: u16 = 12;
 const KEY_EQUAL: u16 = 13;
 const KEY_LEFTCTRL: u16 = 29;
+const KEY_LEFTSHIFT: u16 = 42;
+const KEY_LEFTALT: u16 = 56;
+const KEY_LEFTMETA: u16 = 125;
+const KEY_RIGHTMETA: u16 = 126;
 const KEY_VOLUMEDOWN: u16 = 114;
 const KEY_VOLUMEUP: u16 = 115;
 const KEY_NEXTSONG: u16 = 163;
 const KEY_PREVIOUSSONG: u16 = 165;
+const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
 
 #[repr(C)]
 struct InputId {
@@ -254,6 +281,9 @@ impl UinputEmitter {
                     return Err(format!("uinput: failed to enable key {code}"));
                 }
             }
+            for btn in 272..=276 {
+                let _ = libc::ioctl(fd, UI_SET_KEYBIT, btn);
+            }
             let mut setup = UinputSetup {
                 id: InputId {
                     bustype: BUS_USB,
@@ -297,14 +327,34 @@ impl UinputEmitter {
         self.emit_raw(EV_SYN, SYN_REPORT, 0);
     }
 
-    pub fn send_key(&mut self, code: u16, down: bool) {
-        self.emit_raw(EV_KEY, code, if down { 1 } else { 0 });
+    pub fn emit_key_raw(&mut self, code: u16, value: i32) {
+        self.emit_raw(EV_KEY, code, value);
         self.syn();
+    }
+
+    pub fn send_key(&mut self, code: u16, down: bool) {
+        self.emit_key_raw(code, if down { 1 } else { 0 });
     }
 
     pub fn tap_key(&mut self, code: u16) {
         self.send_key(code, true);
         self.send_key(code, false);
+    }
+
+    pub fn tap_mouse(&mut self, button: u16) {
+        self.tap_key(button);
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        for ch in text.chars().take(512) {
+            if let Some((code, shift)) = ascii_to_evdev(ch) {
+                if shift {
+                    self.send_combo(&[KEY_LEFTSHIFT, code]);
+                } else {
+                    self.tap_key(code);
+                }
+            }
+        }
     }
 
     pub fn send_combo(&mut self, codes: &[u16]) {
@@ -354,8 +404,57 @@ fn key_id_for_bit(bit: usize, keymap: Option<&Keymap>) -> Option<String> {
     }
 }
 
+fn ascii_to_evdev(ch: char) -> Option<(u16, bool)> {
+    let pair = match ch {
+        'a' => (30, false), 'b' => (48, false), 'c' => (46, false), 'd' => (32, false),
+        'e' => (18, false), 'f' => (33, false), 'g' => (34, false), 'h' => (35, false),
+        'i' => (23, false), 'j' => (36, false), 'k' => (37, false), 'l' => (38, false),
+        'm' => (50, false), 'n' => (49, false), 'o' => (24, false), 'p' => (25, false),
+        'q' => (16, false), 'r' => (19, false), 's' => (31, false), 't' => (20, false),
+        'u' => (22, false), 'v' => (47, false), 'w' => (17, false), 'x' => (45, false),
+        'y' => (21, false), 'z' => (44, false),
+        'A'..='Z' => {
+            let (c, _) = ascii_to_evdev(ch.to_ascii_lowercase())?;
+            (c, true)
+        }
+        '1' => (2, false), '2' => (3, false), '3' => (4, false), '4' => (5, false),
+        '5' => (6, false), '6' => (7, false), '7' => (8, false), '8' => (9, false),
+        '9' => (10, false), '0' => (11, false),
+        '!' => (2, true), '@' => (3, true), '#' => (4, true), '$' => (5, true),
+        '%' => (6, true), '^' => (7, true), '&' => (8, true), '*' => (9, true),
+        '(' => (10, true), ')' => (11, true),
+        ' ' => (57, false), '\n' => (28, false), '\t' => (15, false),
+        '-' => (12, false), '_' => (12, true), '=' => (13, false), '+' => (13, true),
+        '[' => (26, false), '{' => (26, true), ']' => (27, false), '}' => (27, true),
+        '\\' => (43, false), '|' => (43, true), ';' => (39, false), ':' => (39, true),
+        '\'' => (40, false), '"' => (40, true), '`' => (41, false), '~' => (41, true),
+        ',' => (51, false), '<' => (51, true), '.' => (52, false), '>' => (52, true),
+        '/' => (53, false), '?' => (53, true),
+        _ => return None,
+    };
+    Some(pair)
+}
+
+/// Guard holding an active `EVIOCGRAB` interceptor thread; always ungrabs on drop.
+pub struct GrabGuard {
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Drop for GrabGuard {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Callback invoked whenever a hardware button changes daemon state.
+pub type StateNotify = Arc<dyn Fn() + Send + Sync>;
+
 /// Routes auxiliary Bragi HID packets to configured actions or built-in
-/// K100 defaults (`ctrlwheelb`, `profswitch`, `light`, Control Wheel).
+/// K100 defaults (`ctrlwheelb`, `profswitch`, `light`, `lock`, Control Wheel).
 pub struct InputRouter {
     config: Arc<Mutex<BindingsConfig>>,
     store: BindingStore,
@@ -367,6 +466,7 @@ pub struct InputRouter {
     engine: EngineHandle,
     profiles: ProfileStore,
     profile_cursor: AtomicUsize,
+    on_state_change: Mutex<Option<StateNotify>>,
 }
 
 impl InputRouter {
@@ -377,6 +477,11 @@ impl InputRouter {
         profiles: ProfileStore,
     ) -> Self {
         let initial = store.load().unwrap_or_default();
+        engine.set_indicators(Indicators {
+            win_lock: false,
+            wheel_color: initial.wheel_mode.ring_color(),
+            show_wheel: true,
+        });
         Self {
             config: Arc::new(Mutex::new(initial)),
             store,
@@ -388,7 +493,30 @@ impl InputRouter {
             engine,
             profiles,
             profile_cursor: AtomicUsize::new(0),
+            on_state_change: Mutex::new(None),
         }
+    }
+
+    pub fn set_state_notifier(&self, cb: StateNotify) {
+        if let Ok(mut slot) = self.on_state_change.lock() {
+            *slot = Some(cb);
+        }
+    }
+
+    fn notify_state(&self) {
+        let cb = self.on_state_change.lock().ok().and_then(|g| g.clone());
+        if let Some(cb) = cb {
+            cb();
+        }
+    }
+
+    fn sync_indicators(&self) {
+        let ind = Indicators {
+            win_lock: self.win_lock.load(Ordering::Relaxed),
+            wheel_color: self.config().wheel_mode.ring_color(),
+            show_wheel: true,
+        };
+        self.engine.set_indicators(ind);
     }
 
     pub fn win_lock(&self) -> bool {
@@ -397,6 +525,112 @@ impl InputRouter {
 
     pub fn set_win_lock(&self, locked: bool) {
         self.win_lock.store(locked, Ordering::Relaxed);
+        self.sync_indicators();
+        self.notify_state();
+    }
+
+    /// Safely grab the keyboard's evdev node ONLY after opening `/dev/uinput`.
+    /// Enables real Win-Lock suppression and zero-double-type remapping of any key.
+    pub fn start_evdev_grab(self: &Arc<Self>) -> Option<GrabGuard> {
+        let Some(path) = find_keyboard_event() else {
+            eprintln!("input: no keyboard evdev node found for grab");
+            return None;
+        };
+        {
+            let Ok(mut slot) = self.emitter.lock() else {
+                return None;
+            };
+            if slot.is_none() {
+                match UinputEmitter::open() {
+                    Ok(em) => *slot = Some(em),
+                    Err(e) => {
+                        eprintln!("input: {e} (skipping evdev grab)");
+                        return None;
+                    }
+                }
+            }
+        }
+        let Ok(mut file) = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+        else {
+            eprintln!("input: cannot open {} for grab", path.display());
+            return None;
+        };
+        let fd = file.as_raw_fd();
+        if unsafe { libc::ioctl(fd, EVIOCGRAB, 1) } < 0 {
+            eprintln!("input: EVIOCGRAB failed on {}", path.display());
+            return None;
+        }
+        println!("input: grabbed {} for Win-Lock & full remapping", path.display());
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = stop.clone();
+        let router = self.clone();
+        let handle = thread::spawn(move || {
+            let mut buf = [0u8; 24];
+            while !stop_bg.load(Ordering::Relaxed) {
+                match file.read(&mut buf) {
+                    Ok(n) if n >= 24 => {
+                        let type_ = u16::from_ne_bytes([buf[16], buf[17]]);
+                        let code = u16::from_ne_bytes([buf[18], buf[19]]);
+                        let value = i32::from_ne_bytes([buf[20], buf[21], buf[22], buf[23]]);
+                        if type_ == EV_KEY {
+                            router.handle_evdev_key(code, value);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+            unsafe {
+                let _ = libc::ioctl(file.as_raw_fd(), EVIOCGRAB, 0);
+            }
+        });
+        Some(GrabGuard {
+            stop,
+            handle: Some(handle),
+        })
+    }
+
+    fn handle_evdev_key(&self, code: u16, value: i32) {
+        // Real Win-Lock: drop Super/Win keys before forwarding.
+        if self.win_lock.load(Ordering::Relaxed) && (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) {
+            return;
+        }
+        // Check explicit remapping for this physical key.
+        let key_id = self
+            .keymap
+            .and_then(|km| km.keys.iter().find(|k| k.evdev == Some(code)))
+            .map(|k| k.id.clone());
+        if let Some(id) = key_id {
+            let explicit = self
+                .config
+                .lock()
+                .ok()
+                .and_then(|cfg| cfg.bindings.get(&id).cloned());
+            if let Some(action) = explicit {
+                match action {
+                    Action::Disabled => return,
+                    Action::Default => {}
+                    Action::Key { code: target } => {
+                        self.with_emitter(|em| em.emit_key_raw(target, value));
+                        return;
+                    }
+                    other => {
+                        if value == 1 {
+                            self.dispatch_action(other);
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+        self.with_emitter(|em| em.emit_key_raw(code, value));
     }
 
     pub fn config(&self) -> BindingsConfig {
@@ -427,6 +661,8 @@ impl InputRouter {
         if let Ok(mut g) = self.config.lock() {
             *g = cfg.clone();
         }
+        self.sync_indicators();
+        self.notify_state();
         Ok(cfg)
     }
 
@@ -436,6 +672,8 @@ impl InputRouter {
         if let Ok(mut g) = self.config.lock() {
             *g = cfg;
         }
+        self.sync_indicators();
+        self.notify_state();
         Ok(())
     }
 
@@ -528,6 +766,13 @@ impl InputRouter {
                 let key = if sign > 0 { KEY_EQUAL } else { KEY_MINUS };
                 self.with_emitter(|em| em.send_combo(&[KEY_LEFTCTRL, key]));
             }
+            WheelMode::AppSwitch => {
+                if sign > 0 {
+                    self.with_emitter(|em| em.send_combo(&[KEY_LEFTALT, KEY_TAB]));
+                } else {
+                    self.with_emitter(|em| em.send_combo(&[KEY_LEFTALT, KEY_LEFTSHIFT, KEY_TAB]));
+                }
+            }
         }
     }
 
@@ -561,10 +806,13 @@ impl InputRouter {
                     _ => 0,
                 };
                 let _ = self.engine.brightness_percent(next);
+                self.notify_state();
             }
             "lock" => {
                 let prev = self.win_lock.load(Ordering::Relaxed);
                 self.win_lock.store(!prev, Ordering::Relaxed);
+                self.sync_indicators();
+                self.notify_state();
             }
             _ => {}
         }
@@ -613,6 +861,16 @@ impl InputRouter {
                     }
                 });
             }
+            Action::Text { text } => self.with_emitter(|em| em.type_text(&text)),
+            Action::Command { command } => {
+                let _ = Command::new("sh")
+                    .args(["-c", &command])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            }
+            Action::MouseButton { button } => self.with_emitter(|em| em.tap_mouse(button)),
             Action::SwitchProfile { name } => self.apply_profile(&name),
             Action::CycleProfile => self.cycle_profile(),
             Action::BrightnessStep { delta } => self.step_brightness(i32::from(delta)),
@@ -623,6 +881,7 @@ impl InputRouter {
         let cur = i32::from(self.engine.current_brightness_percent());
         let next = (cur + delta).clamp(0, 100) as u8;
         let _ = self.engine.brightness_percent(next);
+        self.notify_state();
     }
 
     fn apply_profile(&self, name: &str) {
@@ -630,6 +889,11 @@ impl InputRouter {
             if let Some(spec) = EffectSpec::parse(&profile.effect) {
                 let _ = self.engine.brightness(profile.brightness);
                 let _ = self.engine.set(spec);
+                if let Some(cfg) = profile.bindings {
+                    let _ = self.apply_config(cfg);
+                    return;
+                }
+                self.notify_state();
             }
         }
     }
@@ -714,6 +978,10 @@ mod tests {
         assert_eq!(WheelMode::parse("zoom"), Some(WheelMode::Zoom));
         assert_eq!(WheelMode::parse("bogus"), None);
         assert_eq!(WheelMode::Volume.next(), WheelMode::Brightness);
-        assert_eq!(WheelMode::Zoom.next(), WheelMode::Volume);
+        assert_eq!(WheelMode::Zoom.next(), WheelMode::AppSwitch);
+        assert_eq!(WheelMode::AppSwitch.next(), WheelMode::Volume);
+        assert_eq!(WheelMode::AppSwitch.ring_color(), [255, 77, 141]);
+        assert_eq!(ascii_to_evdev('A'), Some((30, true)));
+        assert_eq!(ascii_to_evdev('a'), Some((30, false)));
     }
 }

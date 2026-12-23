@@ -179,6 +179,36 @@ impl Manager {
             .get(&id)
             .or_else(|| self.engines.values().next())
     }
+
+    fn current_wheel_mode(&self) -> String {
+        match &self.router {
+            Some(r) => r.config().wheel_mode.as_str().to_string(),
+            None => self
+                .bindings
+                .load()
+                .map(|c| c.wheel_mode.as_str().to_string())
+                .unwrap_or_else(|_| "volume".into()),
+        }
+    }
+
+    fn current_win_lock(&self) -> bool {
+        self.router.as_ref().is_some_and(|r| r.win_lock())
+    }
+
+    async fn emit_state(&self, emitter: &SignalEmitter<'_>) {
+        let effect = self
+            .optional_engine()
+            .map(EngineHandle::current)
+            .unwrap_or_default();
+        let pct = self
+            .optional_engine()
+            .map(EngineHandle::current_brightness_percent)
+            .unwrap_or(100);
+        crate::engine::save_last_state(&effect, pct);
+        let wheel = self.current_wheel_mode();
+        let lock = self.current_win_lock();
+        let _ = Self::state_changed(emitter, &effect, pct, &wheel, lock).await;
+    }
 }
 
 #[interface(name = "org.ckb.Daemon1")]
@@ -231,7 +261,7 @@ impl Manager {
         let name = parsed.name();
         let engine = self.engine()?;
         engine.set(parsed).map_err(zbus::fdo::Error::Failed)?;
-        let _ = Self::state_changed(&emitter, &name, engine.current_brightness_percent()).await;
+        self.emit_state(&emitter).await;
         Ok(name)
     }
 
@@ -276,7 +306,7 @@ impl Manager {
         engine
             .brightness_percent(pct)
             .map_err(zbus::fdo::Error::Failed)?;
-        let _ = Self::state_changed(&emitter, &engine.current(), pct).await;
+        self.emit_state(&emitter).await;
         Ok(())
     }
 
@@ -332,24 +362,30 @@ impl Manager {
         }
     }
 
-    /// Set the K100 Control Wheel mode (`volume`, `brightness`, `scroll`, `track`, `zoom`).
-    async fn set_wheel_mode(&self, mode: String) -> Result<(), zbus::fdo::Error> {
+    /// Set the K100 Control Wheel mode (`volume`, `brightness`, `scroll`, `track`, `zoom`, `app_switch`).
+    async fn set_wheel_mode(
+        &self,
+        mode: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), zbus::fdo::Error> {
         let parsed = WheelMode::parse(&mode).ok_or_else(|| {
             zbus::fdo::Error::InvalidArgs(format!(
-                "unknown wheel mode '{mode}' (use volume, brightness, scroll, track, zoom)"
+                "unknown wheel mode '{mode}' (use volume, brightness, scroll, track, zoom, app_switch)"
             ))
         })?;
         match &self.router {
             Some(router) => router
                 .set_wheel_mode(parsed)
                 .map(|_| ())
-                .map_err(zbus::fdo::Error::Failed),
+                .map_err(zbus::fdo::Error::Failed)?,
             None => self
                 .bindings
                 .set_wheel_mode(parsed)
                 .map(|_| ())
-                .map_err(zbus::fdo::Error::Failed),
+                .map_err(zbus::fdo::Error::Failed)?,
         }
+        self.emit_state(&emitter).await;
+        Ok(())
     }
 
     /// Device details for the active engine device:
@@ -384,11 +420,16 @@ impl Manager {
     }
 
     /// Toggle Win-Lock state.
-    async fn set_win_lock(&self, locked: bool) -> Result<(), zbus::fdo::Error> {
+    async fn set_win_lock(
+        &self,
+        locked: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), zbus::fdo::Error> {
         let router = self.router.as_ref().ok_or_else(|| {
             zbus::fdo::Error::Failed("input router not running (start with --engine)".into())
         })?;
         router.set_win_lock(locked);
+        self.emit_state(&emitter).await;
         Ok(())
     }
 
@@ -477,7 +518,7 @@ impl Manager {
             }
         }
         let out = parsed.name();
-        let _ = Self::state_changed(&emitter, &out, engine.current_brightness_percent()).await;
+        self.emit_state(&emitter).await;
         Ok(out)
     }
 
@@ -494,12 +535,15 @@ impl Manager {
         Ok(profile.effect)
     }
 
-    /// Emitted whenever lighting or brightness changes so frontends can sync live.
+    /// Emitted whenever lighting, brightness, wheel mode, or Win-Lock changes
+    /// so frontends stay synced in real time.
     #[zbus(signal)]
-    async fn state_changed(
+    pub async fn state_changed(
         emitter: &SignalEmitter<'_>,
         effect: &str,
         brightness_pct: u8,
+        wheel_mode: &str,
+        win_lock: bool,
     ) -> zbus::Result<()>;
 }
 

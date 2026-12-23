@@ -44,6 +44,7 @@ const WHEEL_LABELS = {
   scroll: "Scroll",
   track: "Track",
   zoom: "Zoom",
+  app_switch: "App Switch",
 };
 
 const KEY_CODE_MAP = {
@@ -669,6 +670,9 @@ function formatAction(action) {
     case "cycle_profile": return "Cycle profiles";
     case "switch_profile": return `Profile: ${action.name}`;
     case "brightness_step": return `Brightness ${action.delta >= 0 ? "+" : ""}${action.delta}%`;
+    case "text": return `Type: ${action.text}`;
+    case "command": return `Run: ${action.command}`;
+    case "mouse_button": return action.button === 273 ? "Right click" : action.button === 274 ? "Middle click" : "Left click";
     case "key": return `Key #${action.code}`;
     case "combo": return `Combo (${(action.codes || []).map((c) => `#${c}`).join("+")})`;
     case "macro": return `Macro (${(action.steps || []).length} steps)`;
@@ -679,6 +683,9 @@ function formatAction(action) {
 function updateBindFormVisibility() {
   const kind = $("bind-action-type").value;
   $("bind-row-key").classList.toggle("hidden", kind !== "key");
+  $("bind-row-text").classList.toggle("hidden", kind !== "text");
+  $("bind-row-command").classList.toggle("hidden", kind !== "command");
+  $("bind-row-mouse").classList.toggle("hidden", kind !== "mouse_button");
   $("bind-row-macro").classList.toggle("hidden", kind !== "macro");
   $("bind-row-profile").classList.toggle("hidden", kind !== "switch_profile");
   $("bind-row-brightness").classList.toggle("hidden", kind !== "brightness_step");
@@ -716,6 +723,15 @@ function loadBindEditor(keyId) {
   } else if (action.type === "brightness_step") {
     $("bind-action-type").value = "brightness_step";
     $("bind-brightness-delta").value = String(action.delta ?? 10);
+  } else if (action.type === "text") {
+    $("bind-action-type").value = "text";
+    $("bind-text-input").value = action.text || "";
+  } else if (action.type === "command") {
+    $("bind-action-type").value = "command";
+    $("bind-command-input").value = action.command || "";
+  } else if (action.type === "mouse_button") {
+    $("bind-action-type").value = "mouse_button";
+    $("bind-mouse-select").value = String(action.button ?? 272);
   } else {
     $("bind-action-type").value = action.type;
   }
@@ -809,6 +825,16 @@ async function saveCurrentBinding() {
     action = { type: "switch_profile", name };
   } else if (kind === "brightness_step") {
     action = { type: "brightness_step", delta: Number($("bind-brightness-delta").value) || 10 };
+  } else if (kind === "text") {
+    const text = $("bind-text-input").value;
+    if (!text) return toast("Enter text to type", "err");
+    action = { type: "text", text };
+  } else if (kind === "command") {
+    const command = $("bind-command-input").value.trim();
+    if (!command) return toast("Enter a command to run", "err");
+    action = { type: "command", command };
+  } else if (kind === "mouse_button") {
+    action = { type: "mouse_button", button: Number($("bind-mouse-select").value) || 272 };
   } else if (kind === "key") {
     if (!state.capturedCodes.length) return toast("Capture a key or shortcut first", "err");
     action = state.capturedCodes.length === 1
@@ -1739,6 +1765,18 @@ window.addEventListener("DOMContentLoaded", () => {
       }
       if (typeof p.brightnessPct === "number") {
         state.brightnessPct = p.brightnessPct;
+      }
+      if (typeof p.wheelMode === "string" && p.wheelMode) {
+        state.wheelMode = p.wheelMode;
+        $("wheel-current").textContent = WHEEL_LABELS[p.wheelMode] || p.wheelMode;
+        document.querySelectorAll("#wheel-modes .seg-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.mode === p.wheelMode);
+        });
+      }
+      if (typeof p.winLock === "boolean") {
+        document.querySelectorAll("#winlock-toggle .seg-btn").forEach((btn) => {
+          btn.classList.toggle("active", (btn.dataset.locked === "true") === p.winLock);
+        });
       }
       renderLighting();
     });

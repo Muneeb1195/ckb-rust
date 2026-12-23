@@ -5,12 +5,14 @@
 //! and brightness when it stops.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use ckb_devices::keymap::Keymap;
 use ckb_devices::protocol::bragi::{self, DeviceError};
+use serde::{Deserialize, Serialize};
 
 use crate::audio::AudioSpectrum;
 use crate::device::{BragiDevice, Error};
@@ -492,12 +494,83 @@ fn make(
     }
 }
 
+/// Persisted startup state so the last look resumes automatically on boot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedState {
+    pub effect: String,
+    pub brightness_pct: u8,
+}
+
+fn state_path() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from(".config"));
+    base.join("ckb-parity").join("state.json")
+}
+
+pub fn load_last_state() -> Option<SavedState> {
+    let text = std::fs::read_to_string(state_path()).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn save_last_state(effect: &str, brightness_pct: u8) {
+    let path = state_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&SavedState {
+        effect: effect.to_string(),
+        brightness_pct: brightness_pct.min(100),
+    }) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// Hardware status indicator LEDs overlaid on top of any active software effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Indicators {
+    pub win_lock: bool,
+    pub wheel_color: Rgb,
+    pub show_wheel: bool,
+}
+
+impl Default for Indicators {
+    fn default() -> Self {
+        Self {
+            win_lock: false,
+            wheel_color: [0, 210, 255],
+            show_wheel: true,
+        }
+    }
+}
+
+/// Apply Win-Lock (`LED 114`) and Control Wheel ring (`LEDs 182..=189`) overlays.
+pub fn apply_indicators(colors: &mut [Rgb], ind: Indicators, has_k100_layout: bool) {
+    if !has_k100_layout {
+        return;
+    }
+    if ind.win_lock && colors.len() > 114 {
+        colors[114] = [255, 25, 25];
+    }
+    if ind.show_wheel && colors.len() > 189 {
+        for led in &mut colors[182..=189] {
+            *led = ind.wheel_color;
+        }
+    }
+}
+
 /// Commands accepted by the worker thread.
 pub enum Command {
     /// Apply an effect; the ack reports whether it took effect.
     Set(EffectSpec, Option<mpsc::Sender<Result<(), String>>>),
     /// Set brightness percentage (`0..=100`).
     BrightnessPercent(u8, Option<mpsc::Sender<Result<(), String>>>),
+    /// Force the next render frame to be pushed (e.g. after indicator change).
+    Invalidate,
     /// Get (None) or set (Some index 1..=4) the Bragi polling-rate index.
     PollRate(Option<u8>, mpsc::Sender<Result<u8, String>>),
     /// Read `(app version, bootloader version, poll-rate index)`.
@@ -535,12 +608,23 @@ pub struct EngineHandle {
     tx: mpsc::Sender<Command>,
     current: Arc<Mutex<String>>,
     brightness_pct: Arc<Mutex<u8>>,
+    indicators: Arc<Mutex<Indicators>>,
     worker: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl EngineHandle {
     pub fn set(&self, spec: EffectSpec) -> Result<(), String> {
         self.call(|ack| Command::Set(spec, Some(ack)))
+    }
+
+    pub fn set_indicators(&self, ind: Indicators) {
+        if let Ok(mut guard) = self.indicators.lock() {
+            if *guard == ind {
+                return;
+            }
+            *guard = ind;
+        }
+        let _ = self.tx.send(Command::Invalidate);
     }
 
     pub fn brightness(&self, level: u8) -> Result<(), String> {
@@ -761,6 +845,7 @@ struct Worker<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> {
     last_frame: Option<Vec<u8>>,
     current: Arc<Mutex<String>>,
     brightness_pct: Arc<Mutex<u8>>,
+    indicators: Arc<Mutex<Indicators>>,
     reactive: Arc<ReactiveState>,
     keymap: Option<&'static Keymap>,
     layout: Layout,
@@ -787,6 +872,16 @@ impl<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> Worker<T, F> {
                 let dev = (self.open)().map_err(|e| format!("open device: {e}"))?;
                 match attach(dev, self.restore_mode) {
                     Ok(s) => {
+                        if let Some(hw_b) = s.previous_brightness {
+                            let pct = if s.brightness_fine {
+                                (hw_b / 10).min(100) as u8
+                            } else {
+                                level_to_percent(hw_b as u8)
+                            };
+                            if let Ok(mut b) = self.brightness_pct.lock() {
+                                *b = pct;
+                            }
+                        }
                         self.restore_mode.get_or_insert(s.previous_mode);
                         self.session = Some(s);
                     }
@@ -954,6 +1049,10 @@ impl<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> Worker<T, F> {
                 }
                 true
             }
+            Command::Invalidate => {
+                self.last_frame = None;
+                true
+            }
             Command::PollRate(index, ack) => {
                 let _ = ack.send(self.apply_poll_rate(index));
                 true
@@ -1034,7 +1133,9 @@ impl<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> Worker<T, F> {
                 let t = self.start.elapsed().as_secs_f32();
                 let payload = match (self.session.as_ref(), self.effect.as_mut()) {
                     (Some(s), Some(fx)) => {
-                        let colors = fx.render(t, self.leds, &self.layout);
+                        let mut colors = fx.render(t, self.leds, &self.layout);
+                        let ind = self.indicators.lock().map(|g| *g).unwrap_or_default();
+                        apply_indicators(&mut colors, ind, self.keymap.is_some());
                         Some(if s.alt {
                             bragi::lighting_payload_alt_headed(&colors)
                         } else {
@@ -1144,6 +1245,7 @@ where
     let (tx, rx) = mpsc::channel();
     let current = Arc::new(Mutex::new("off".to_string()));
     let brightness_pct = Arc::new(Mutex::new(100u8));
+    let indicators = Arc::new(Mutex::new(Indicators::default()));
     let layout = keymap.map(Layout::from_keymap).unwrap_or_default();
     let worker = Worker {
         open,
@@ -1153,6 +1255,7 @@ where
         last_frame: None,
         current: current.clone(),
         brightness_pct: brightness_pct.clone(),
+        indicators: indicators.clone(),
         reactive: Arc::new(ReactiveState::new()),
         keymap,
         layout,
@@ -1168,6 +1271,7 @@ where
         tx,
         current,
         brightness_pct,
+        indicators,
         worker: Arc::new(Mutex::new(Some(handle))),
     }
 }
@@ -1516,5 +1620,20 @@ mod tests {
         std::thread::sleep(Duration::from_millis(80));
         assert_eq!(engine.current(), "reactive:#101010-#ffffff");
         engine.shutdown();
+    }
+
+    #[test]
+    fn indicators_overlay_win_lock_and_wheel_ring() {
+        let mut frame = vec![[10u8, 10, 10]; LEDS];
+        let ind = Indicators {
+            win_lock: true,
+            wheel_color: [0, 210, 255],
+            show_wheel: true,
+        };
+        apply_indicators(&mut frame, ind, true);
+        assert_eq!(frame[114], [255, 25, 25]);
+        assert_eq!(frame[182], [0, 210, 255]);
+        assert_eq!(frame[189], [0, 210, 255]);
+        assert_eq!(frame[4], [10, 10, 10]); // unrelated key untouched
     }
 }

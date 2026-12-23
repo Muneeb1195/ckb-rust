@@ -246,6 +246,7 @@
                 <button class="seg-btn" data-mode="scroll" type="button">Scroll</button>
                 <button class="seg-btn" data-mode="track" type="button">Track</button>
                 <button class="seg-btn" data-mode="zoom" type="button">Zoom</button>
+                <button class="seg-btn" data-mode="app_switch" type="button">App Switch</button>
               </div>
             </div>
 
@@ -277,11 +278,33 @@
                   <select id="bind-action-type">
                     <option value="default">Default (built-in)</option>
                     <option value="key">Key / Shortcut</option>
+                    <option value="text">Type text</option>
+                    <option value="command">Run command</option>
+                    <option value="mouse_button">Mouse button</option>
                     <option value="macro">Macro sequence</option>
                     <option value="switch_profile">Switch profile</option>
                     <option value="cycle_profile">Cycle profiles</option>
                     <option value="brightness_step">Brightness step</option>
                     <option value="disabled">Disabled</option>
+                  </select>
+                </div>
+
+                <div class="control-row hidden" id="bind-row-text">
+                  <label for="bind-text-input">Text</label>
+                  <input type="text" id="bind-text-input" placeholder="Text to type…" maxlength="256" class="hex-input" style="width:240px" />
+                </div>
+
+                <div class="control-row hidden" id="bind-row-command">
+                  <label for="bind-command-input">Command</label>
+                  <input type="text" id="bind-command-input" placeholder="e.g. konsole" maxlength="256" class="hex-input" style="width:240px" />
+                </div>
+
+                <div class="control-row hidden" id="bind-row-mouse">
+                  <label for="bind-mouse-select">Button</label>
+                  <select id="bind-mouse-select">
+                    <option value="272">Left click</option>
+                    <option value="273">Right click</option>
+                    <option value="274">Middle click</option>
                   </select>
                 </div>
 
