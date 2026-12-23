@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ckb
+GenericName=Corsair Device Control
+Comment=Configure Corsair keyboards and mice
+Exec=ckb-gui
+Icon=input-keyboard
+Terminal=false
+Categories=Settings;HardwareSettings;Utility;

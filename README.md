@@ -8,43 +8,53 @@ and a Tauri GUI that only runs while you are configuring.
 
 ## Status
 
-Pre-scaffold. See [docs/DESIGN.md](docs/DESIGN.md).
+Working bring-up on the K100 RGB: device tables for all 89 ckb-next devices,
+all three protocol codecs (Bragi, NXP, legacy), real USB transport, live
+lighting effects controlled over D-Bus. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Layout
 
 ```
 crates/
-  devices/   # declarative device tables + protocol encodings
-  daemon/    # always-on driver: USB/HID IO, effect engine, D-Bus API
-  cli/       # ckbctl-style command line
-gui/         # Tauri app (on demand, added later)
+  devices/   # device tables, protocol codecs (bragi, nxp, legacy)
+  daemon/    # always-on driver: USB IO, effect engine, D-Bus API
+  cli/       # 'ckb' command line
+gui/         # Tauri app (on demand) + static UI
+tools/       # port_devices.py: regenerate tables from a ckb-next checkout
+packaging/   # udev rules, systemd user unit
 docs/        # design notes
 ```
 
 ## Build
 
-Requires a Rust toolchain (`rustup` or `rust` from the distro) and, for the
-GUI later, bun or node plus webkit2gtk-4.1.
+Requires a Rust toolchain and, for the GUI, webkit2gtk-4.1 + GTK3 headers.
 
 ```sh
 cargo build
 cargo test
+
+# GUI
+cd gui/src-tauri && cargo build
 ```
 
 ## Usage
 
-Start the daemon (session bus), then talk to it with the CLI:
+The daemon serves `org.ckb.Daemon1` on the session bus (a user unit is
+provided in `packaging/systemd`):
 
 ```sh
-cargo run -p ckb-daemon    # serves org.ckb.Daemon
-cargo run -p ckb-cli -- list
+ckb-daemon --engine &     # take the device and run the effect engine
+ckb list                  # attached devices
+ckb effect rainbow        # off | rainbow | static:#rrggbb | breathing:#rrggbb | wave:#rrggbb | gradient:#a-#b
+ckb effect 'rainbow@60,breathing:#ff0000@40'   # composited layers
+ckb brightness 3
+ckb effect off
 ```
 
-`list` prints every attached device the table knows, e.g.:
+`ckb-daemon --probe` reads the device identity without starting the service;
+`ckb-daemon --lighting-test 8` applies a rainbow for 8 seconds and restores.
 
-```
-1b1c:1bc5  K100 RGB (Optical-Mechanical)  [bragi]  per_key_rgb,hardware_profiles,...
-```
-
+Device access needs the udev rule in `packaging/udev` (installed as
+`/etc/udev/rules.d/70-ckb-parity.rules`).
 
 [ckb-next]: https://github.com/ckb-next/ckb-next

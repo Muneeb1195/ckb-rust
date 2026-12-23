@@ -52,6 +52,73 @@ impl Effect for Breathing {
     }
 }
 
+/// A brightness wave moving along the LED strip.
+#[derive(Debug, Clone, Copy)]
+pub struct Wave {
+    pub color: Rgb,
+    /// Cycles per second.
+    pub speed: f32,
+    /// Number of wave crests across the strip.
+    pub waves: f32,
+}
+
+impl Effect for Wave {
+    fn render(&mut self, t: f32, leds: usize) -> Vec<Rgb> {
+        (0..leds)
+            .map(|i| {
+                let phase = i as f32 / leds.max(1) as f32 * self.waves - t * self.speed;
+                let level = ((phase * std::f32::consts::TAU).sin() + 1.0) / 2.0;
+                self.color.map(|v| (f32::from(v) * level) as u8)
+            })
+            .collect()
+    }
+}
+
+/// Linear two-color gradient across the LEDs.
+#[derive(Debug, Clone, Copy)]
+pub struct Gradient {
+    pub from: Rgb,
+    pub to: Rgb,
+}
+
+impl Effect for Gradient {
+    fn render(&mut self, _t: f32, leds: usize) -> Vec<Rgb> {
+        (0..leds)
+            .map(|i| {
+                let f = if leds <= 1 {
+                    0.0
+                } else {
+                    i as f32 / (leds - 1) as f32
+                };
+                std::array::from_fn(|ch| {
+                    (f32::from(self.from[ch]) * (1.0 - f) + f32::from(self.to[ch]) * f) as u8
+                })
+            })
+            .collect()
+    }
+}
+
+/// A stack of effects composited over each other with per-layer opacity.
+pub struct LayerStack {
+    pub layers: Vec<(Box<dyn Effect>, f32)>,
+}
+
+impl Effect for LayerStack {
+    fn render(&mut self, t: f32, leds: usize) -> Vec<Rgb> {
+        let mut out = vec![[0u8; 3]; leds];
+        for (fx, opacity) in &mut self.layers {
+            let frame = fx.render(t, leds);
+            let a = opacity.clamp(0.0, 1.0);
+            for (o, c) in out.iter_mut().zip(frame) {
+                for ch in 0..3 {
+                    o[ch] = (f32::from(o[ch]) * (1.0 - a) + f32::from(c[ch]) * a) as u8;
+                }
+            }
+        }
+        out
+    }
+}
+
 /// Convert hue (0..1), saturation and value to RGB.
 pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb {
     let i = (h * 6.0).floor();
@@ -112,5 +179,54 @@ mod tests {
             .iter()
             .flatten()
             .all(|c| c[0] <= 200 && c[1] <= 100 && c[2] <= 50));
+    }
+
+    #[test]
+    fn gradient_endpoints() {
+        let mut e = Gradient {
+            from: [0, 0, 0],
+            to: [255, 128, 64],
+        };
+        let f = e.render(0.0, 3);
+        assert_eq!(f[0], [0, 0, 0]);
+        assert_eq!(f[2], [255, 128, 64]);
+    }
+
+    #[test]
+    fn wave_varies_across_strip() {
+        let mut e = Wave {
+            color: [255, 255, 255],
+            speed: 1.0,
+            waves: 1.0,
+        };
+        let f = e.render(0.0, 16);
+        assert!(f.iter().any(|c| *c != f[0]));
+    }
+
+    #[test]
+    fn layer_stack_composites() {
+        let mut full = LayerStack {
+            layers: vec![
+                (Box::new(Static([255, 0, 0])), 1.0),
+                (Box::new(Static([0, 0, 255])), 1.0),
+            ],
+        };
+        assert_eq!(full.render(0.0, 1), vec![[0, 0, 255]]);
+
+        let mut transparent = LayerStack {
+            layers: vec![
+                (Box::new(Static([255, 0, 0])), 1.0),
+                (Box::new(Static([0, 0, 255])), 0.0),
+            ],
+        };
+        assert_eq!(transparent.render(0.0, 1), vec![[255, 0, 0]]);
+
+        let mut half = LayerStack {
+            layers: vec![
+                (Box::new(Static([0, 0, 0])), 1.0),
+                (Box::new(Static([100, 100, 100])), 0.5),
+            ],
+        };
+        assert_eq!(half.render(0.0, 1), vec![[50, 50, 50]]);
     }
 }

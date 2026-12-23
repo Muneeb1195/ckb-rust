@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ckb_devices::protocol::bragi::{self, DeviceError};
 
 use crate::device::{BragiDevice, Error};
-use crate::effects::{Breathing, Effect, Rainbow, Rgb, Static};
+use crate::effects::{Breathing, Effect, Gradient, LayerStack, Rainbow, Rgb, Static, Wave};
 use crate::transport::Transport;
 
 /// LEDs on the K100.
@@ -19,18 +19,36 @@ pub const LEDS: usize = 193;
 pub const FRAME: Duration = Duration::from_millis(33);
 
 /// What the user asked for, as a serializable-ish spec.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EffectSpec {
     Off,
     Static(Rgb),
     Rainbow,
     Breathing(Rgb),
+    Wave(Rgb),
+    Gradient(Rgb, Rgb),
+    /// Several effects composited with per-layer opacity (0..=1).
+    Composite(Vec<(EffectSpec, f32)>),
 }
 
 impl EffectSpec {
-    /// Parse `off`, `rainbow`, `static:#rrggbb` or `breathing:#rrggbb`.
+    /// Parse `off`, `rainbow`, `static:#rrggbb`, `breathing:#rrggbb`,
+    /// `wave:#rrggbb`, `gradient:#rrggbb-#rrggbb`, or a comma-separated
+    /// composite with optional `@percent`, e.g. `rainbow@60,breathing:#ff0000@40`.
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
+        if s.contains(',') || s.contains('@') {
+            let mut layers = Vec::new();
+            for part in s.split(',') {
+                let (spec, opacity) = match part.split_once('@') {
+                    Some((spec, pct)) => (spec, pct.parse::<f32>().ok()? / 100.0),
+                    None => (part, 1.0),
+                };
+                let parsed = Self::parse(spec)?;
+                layers.push((parsed, opacity.clamp(0.0, 1.0)));
+            }
+            return Some(Self::Composite(layers));
+        }
         match s {
             "off" => Some(Self::Off),
             "rainbow" => Some(Self::Rainbow),
@@ -39,6 +57,11 @@ impl EffectSpec {
                     Some(Self::Static(parse_hex(hex)?))
                 } else if let Some(hex) = s.strip_prefix("breathing:") {
                     Some(Self::Breathing(parse_hex(hex)?))
+                } else if let Some(hex) = s.strip_prefix("wave:") {
+                    Some(Self::Wave(parse_hex(hex)?))
+                } else if let Some(pair) = s.strip_prefix("gradient:") {
+                    let (from, to) = pair.split_once('-')?;
+                    Some(Self::Gradient(parse_hex(from)?, parse_hex(to)?))
                 } else {
                     None
                 }
@@ -47,11 +70,19 @@ impl EffectSpec {
     }
 
     pub fn name(&self) -> String {
+        let hex = |c: &Rgb| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
         match self {
             Self::Off => "off".into(),
-            Self::Static(c) => format!("static:#{:02x}{:02x}{:02x}", c[0], c[1], c[2]),
+            Self::Static(c) => format!("static:{}", hex(c)),
             Self::Rainbow => "rainbow".into(),
-            Self::Breathing(c) => format!("breathing:#{:02x}{:02x}{:02x}", c[0], c[1], c[2]),
+            Self::Breathing(c) => format!("breathing:{}", hex(c)),
+            Self::Wave(c) => format!("wave:{}", hex(c)),
+            Self::Gradient(a, b) => format!("gradient:{}-{}", hex(a), hex(b)),
+            Self::Composite(layers) => layers
+                .iter()
+                .map(|(spec, a)| format!("{}@{}", spec.name(), (a * 100.0).round() as u32))
+                .collect::<Vec<_>>()
+                .join(","),
         }
     }
 }
@@ -77,6 +108,23 @@ fn make(spec: &EffectSpec) -> Option<Box<dyn Effect>> {
             color: *c,
             speed: 0.5,
         })),
+        EffectSpec::Wave(c) => Some(Box::new(Wave {
+            color: *c,
+            speed: 0.5,
+            waves: 2.0,
+        })),
+        EffectSpec::Gradient(a, b) => Some(Box::new(Gradient { from: *a, to: *b })),
+        EffectSpec::Composite(layers) => {
+            let layers: Vec<_> = layers
+                .iter()
+                .filter_map(|(s, a)| make(s).map(|fx| (fx, *a)))
+                .collect();
+            if layers.is_empty() {
+                None
+            } else {
+                Some(Box::new(LayerStack { layers }))
+            }
+        }
     }
 }
 
@@ -253,9 +301,30 @@ mod tests {
 
     #[test]
     fn names_round_trip() {
-        for s in ["off", "rainbow", "static:#010203", "breathing:#a0b0c0"] {
+        for s in [
+            "off",
+            "rainbow",
+            "static:#010203",
+            "breathing:#a0b0c0",
+            "wave:#112233",
+            "gradient:#000000-#ffffff",
+        ] {
             assert_eq!(EffectSpec::parse(s).unwrap().name(), s);
         }
+    }
+
+    #[test]
+    fn composite_parses_as_layers() {
+        let spec = EffectSpec::parse("rainbow@60,static:#ff0000@40").unwrap();
+        match &spec {
+            EffectSpec::Composite(layers) => {
+                assert_eq!(layers.len(), 2);
+                assert_eq!(layers[0], (EffectSpec::Rainbow, 0.6));
+                assert_eq!(layers[1], (EffectSpec::Static([0xff, 0x00, 0x00]), 0.4));
+            }
+            other => panic!("expected composite, got {other:?}"),
+        }
+        assert_eq!(spec.name(), "rainbow@60,static:#ff0000@40");
     }
 
     #[test]

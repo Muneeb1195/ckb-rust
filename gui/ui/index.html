@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ckb</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script defer src="main.js"></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <div class="brand"><span class="dot"></span>ckb</div>
+      <nav>
+        <button class="nav active" data-section="lighting">Lighting</button>
+        <button class="nav" data-section="devices">Devices</button>
+      </nav>
+      <div class="status" id="status">connecting…</div>
+    </aside>
+
+    <main>
+      <section id="lighting">
+        <h1>Lighting</h1>
+        <p class="sub">Pick an effect, tune the color, set brightness.</p>
+
+        <div class="card">
+          <h2>Effect</h2>
+          <div class="chips" id="effects">
+            <button class="chip" data-spec="off">Off</button>
+            <button class="chip active" data-spec="rainbow">Rainbow</button>
+            <button class="chip" data-spec="breathing:#4f8cff">Breathing</button>
+            <button class="chip" data-spec="wave:#4f8cff">Wave</button>
+            <button class="chip" data-spec="gradient:#ff004d-#4f8cff">Gradient</button>
+          </div>
+
+          <div class="row">
+            <label for="color">Color</label>
+            <input type="color" id="color" value="#4f8cff" />
+            <button class="ghost" id="apply-color">Apply static</button>
+          </div>
+
+          <div class="row">
+            <label for="brightness">Brightness</label>
+            <input type="range" id="brightness" min="0" max="3" step="1" value="3" />
+          </div>
+
+          <div class="row">
+            <label for="layers">Layers</label>
+            <input type="text" id="layers" placeholder="rainbow@60,breathing:#ff0000@40" />
+            <button class="ghost" id="apply-layers">Apply</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Now showing</h2>
+          <code id="current">–</code>
+        </div>
+      </section>
+
+      <section id="devices" hidden>
+        <h1>Devices</h1>
+        <p class="sub">Everything the daemon currently sees.</p>
+        <div id="device-list" class="device-list"></div>
+      </section>
+    </main>
+  </body>
+</html>

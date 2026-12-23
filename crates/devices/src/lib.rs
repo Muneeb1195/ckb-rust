@@ -91,14 +91,32 @@ struct DeviceTable {
     device: Vec<DeviceEntry>,
 }
 
-const TABLE: &str = include_str!("../devices.toml");
+/// Hand-curated entries (override generated ones by vid/pid).
+const HAND_TABLE: &str = include_str!("../devices.toml");
+/// Full device list ported from ckb-next by tools/port_devices.py.
+const GENERATED_TABLE: &str = include_str!("../devices_generated.toml");
+
+fn parse_table(src: &str) -> Vec<DeviceEntry> {
+    let parsed: DeviceTable = toml::from_str(src).expect("device table is valid TOML");
+    parsed.device
+}
 
 fn table() -> &'static [DeviceEntry] {
     static PARSED: OnceLock<Vec<DeviceEntry>> = OnceLock::new();
     PARSED
         .get_or_init(|| {
-            let parsed: DeviceTable = toml::from_str(TABLE).expect("devices.toml is valid");
-            parsed.device
+            let mut entries = parse_table(GENERATED_TABLE);
+            for hand in parse_table(HAND_TABLE) {
+                if let Some(existing) = entries
+                    .iter_mut()
+                    .find(|e| e.vid == hand.vid && e.pid == hand.pid)
+                {
+                    *existing = hand;
+                } else {
+                    entries.push(hand);
+                }
+            }
+            entries
         })
         .as_slice()
 }

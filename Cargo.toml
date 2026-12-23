@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["gui/src-tauri"]
 members = ["crates/devices", "crates/daemon", "crates/cli"]
 
 [workspace.package]
