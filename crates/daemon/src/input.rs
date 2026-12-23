@@ -1,4 +1,4 @@
-//! Auxiliary Bragi input router, binding store, and `/dev/uinput` emitter.
+//! Auxiliary Bragi input router, binding store, and evdev grabber.
 //!
 //! Decodes Corsair key-state bitfields (`G1-G6`, `profswitch`, `light`,
 //! `lock`, `ctrlwheelb`, ...) and Control Wheel dial events forwarded from the
@@ -6,8 +6,8 @@
 //! macros, profile switches, brightness steps, and wheel actions.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -21,14 +21,19 @@ use ckb_devices::keymap::Keymap;
 use ckb_devices::protocol::bragi::{self, InputReport};
 use serde::{Deserialize, Serialize};
 
+use crate::config;
 use crate::engine::{EffectSpec, EngineHandle, Indicators};
 use crate::profiles::ProfileStore;
 use crate::reactive::find_keyboard_event;
+use crate::uinput::{
+    system_action_key_code, UinputEmitter, EVIOCGRAB, EV_KEY, KEY_EQUAL, KEY_LEFTALT, KEY_LEFTCTRL,
+    KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_MINUS, KEY_RIGHTMETA, KEY_TAB,
+};
 
 const MAX_MACRO_STEPS: usize = 256;
 const MAX_MACRO_DELAY_MS: u32 = 5_000;
 
-/// What turning the K100 Control Wheel does.
+/// Legacy enum kept for backward-compatible deserialization of old `bindings.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WheelMode {
@@ -62,29 +67,6 @@ impl WheelMode {
             "zoom" => Some(WheelMode::Zoom),
             "app_switch" | "apps" | "switcher" => Some(WheelMode::AppSwitch),
             _ => None,
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            WheelMode::Volume => WheelMode::Brightness,
-            WheelMode::Brightness => WheelMode::Scroll,
-            WheelMode::Scroll => WheelMode::Track,
-            WheelMode::Track => WheelMode::Zoom,
-            WheelMode::Zoom => WheelMode::AppSwitch,
-            WheelMode::AppSwitch => WheelMode::Volume,
-        }
-    }
-
-    /// Distinct RGB color rendered on the K100's 8-LED Control Wheel ring.
-    pub fn ring_color(self) -> [u8; 3] {
-        match self {
-            WheelMode::Volume => [0, 210, 255],
-            WheelMode::Brightness => [255, 235, 180],
-            WheelMode::Scroll => [50, 230, 130],
-            WheelMode::Track => [170, 90, 255],
-            WheelMode::Zoom => [255, 140, 40],
-            WheelMode::AppSwitch => [255, 77, 141],
         }
     }
 }
@@ -301,7 +283,7 @@ impl BindingsConfig {
     }
 }
 
-/// JSON-backed binding store at `$XDG_CONFIG_HOME/ckb-parity/bindings.json`.
+/// JSON-backed binding store at `$XDG_CONFIG_HOME/ckb-rust/bindings.json`.
 #[derive(Debug, Clone)]
 pub struct BindingStore {
     path: PathBuf,
@@ -313,11 +295,7 @@ impl BindingStore {
     }
 
     pub fn user_default() -> Self {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .unwrap_or_else(|| PathBuf::from(".config"));
-        Self::new(base.join("ckb-parity").join("bindings.json"))
+        Self::new(config::config_dir().join("bindings.json"))
     }
 
     pub fn path(&self) -> &Path {
@@ -336,15 +314,7 @@ impl BindingStore {
     }
 
     pub fn save(&self, cfg: &BindingsConfig) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("cannot create config dir: {e}"))?;
-        }
-        let text = serde_json::to_string_pretty(cfg)
-            .map_err(|e| format!("cannot encode bindings: {e}"))?;
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, text).map_err(|e| format!("cannot write bindings: {e}"))?;
-        fs::rename(&tmp, &self.path).map_err(|e| format!("cannot replace bindings: {e}"))?;
-        Ok(())
+        config::write_json_atomic(&self.path, cfg)
     }
 
     pub fn set_binding(&self, key_id: &str, action: Action) -> Result<BindingsConfig, String> {
@@ -420,203 +390,6 @@ impl BindingStore {
     }
 }
 
-// Linux uinput ioctl numbers (64-bit / standard asm/uinput.h).
-const UI_DEV_CREATE: libc::c_ulong = 0x5501;
-const UI_DEV_DESTROY: libc::c_ulong = 0x5502;
-const UI_DEV_SETUP: libc::c_ulong = 0x405c_5503;
-const UI_SET_EVBIT: libc::c_ulong = 0x4004_5564;
-const UI_SET_KEYBIT: libc::c_ulong = 0x4004_5565;
-const UI_SET_RELBIT: libc::c_ulong = 0x4004_5566;
-
-const EV_SYN: u16 = 0x00;
-const EV_KEY: u16 = 0x01;
-const EV_REL: u16 = 0x02;
-const SYN_REPORT: u16 = 0x00;
-const REL_WHEEL: u16 = 0x08;
-const BUS_USB: u16 = 0x03;
-
-const KEY_TAB: u16 = 15;
-const KEY_MINUS: u16 = 12;
-const KEY_EQUAL: u16 = 13;
-const KEY_LEFTCTRL: u16 = 29;
-const KEY_LEFTSHIFT: u16 = 42;
-const KEY_LEFTALT: u16 = 56;
-const KEY_LEFTMETA: u16 = 125;
-const KEY_RIGHTMETA: u16 = 126;
-const KEY_MUTE: u16 = 113;
-const KEY_VOLUMEDOWN: u16 = 114;
-const KEY_VOLUMEUP: u16 = 115;
-const KEY_SLEEP: u16 = 142;
-const KEY_CALC: u16 = 140;
-const KEY_FILE: u16 = 144;
-const KEY_MAIL: u16 = 155;
-const KEY_BACK: u16 = 158;
-const KEY_FORWARD: u16 = 159;
-const KEY_NEXTSONG: u16 = 163;
-const KEY_PLAYPAUSE: u16 = 164;
-const KEY_PREVIOUSSONG: u16 = 165;
-const KEY_STOPCD: u16 = 166;
-const KEY_HOMEPAGE: u16 = 172;
-const KEY_REFRESH: u16 = 173;
-const KEY_SEARCH: u16 = 217;
-const KEY_BRIGHTNESSDOWN: u16 = 224;
-const KEY_BRIGHTNESSUP: u16 = 225;
-const KEY_MICMUTE: u16 = 248;
-const KEY_SYSRQ: u16 = 99;
-const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
-
-#[repr(C)]
-struct InputId {
-    bustype: u16,
-    vendor: u16,
-    product: u16,
-    version: u16,
-}
-
-#[repr(C)]
-struct UinputSetup {
-    id: InputId,
-    name: [u8; 80],
-    ff_effects_max: u32,
-}
-
-#[repr(C)]
-struct InputEvent {
-    tv_sec: libc::time_t,
-    tv_usec: libc::suseconds_t,
-    type_: u16,
-    code: u16,
-    value: i32,
-}
-
-/// Virtual keyboard/wheel emitter backed by `/dev/uinput`.
-pub struct UinputEmitter {
-    file: File,
-}
-
-impl UinputEmitter {
-    pub fn open() -> Result<Self, String> {
-        let file = OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open("/dev/uinput")
-            .map_err(|e| format!("open /dev/uinput: {e}"))?;
-        let fd = file.as_raw_fd();
-
-        unsafe {
-            if libc::ioctl(fd, UI_SET_EVBIT, libc::c_int::from(EV_SYN)) < 0
-                || libc::ioctl(fd, UI_SET_EVBIT, libc::c_int::from(EV_KEY)) < 0
-                || libc::ioctl(fd, UI_SET_EVBIT, libc::c_int::from(EV_REL)) < 0
-                || libc::ioctl(fd, UI_SET_RELBIT, libc::c_int::from(REL_WHEEL)) < 0
-            {
-                return Err("uinput: failed to configure event bits".into());
-            }
-            for code in 1..=248 {
-                if libc::ioctl(fd, UI_SET_KEYBIT, code) < 0 {
-                    return Err(format!("uinput: failed to enable key {code}"));
-                }
-            }
-            for btn in 272..=276 {
-                let _ = libc::ioctl(fd, UI_SET_KEYBIT, btn);
-            }
-            let mut setup = UinputSetup {
-                id: InputId {
-                    bustype: BUS_USB,
-                    vendor: 0x1b1c,
-                    product: 0x0001,
-                    version: 1,
-                },
-                name: [0u8; 80],
-                ff_effects_max: 0,
-            };
-            let label = b"ckb-parity virtual input";
-            setup.name[..label.len()].copy_from_slice(label);
-            if libc::ioctl(fd, UI_DEV_SETUP, &setup) < 0 {
-                return Err("uinput: UI_DEV_SETUP failed".into());
-            }
-            if libc::ioctl(fd, UI_DEV_CREATE) < 0 {
-                return Err("uinput: UI_DEV_CREATE failed".into());
-            }
-        }
-        Ok(Self { file })
-    }
-
-    fn emit_raw(&mut self, type_: u16, code: u16, value: i32) {
-        let ev = InputEvent {
-            tv_sec: 0,
-            tv_usec: 0,
-            type_,
-            code,
-            value,
-        };
-        let bytes = unsafe {
-            std::slice::from_raw_parts(
-                (&ev as *const InputEvent).cast::<u8>(),
-                std::mem::size_of::<InputEvent>(),
-            )
-        };
-        let _ = self.file.write_all(bytes);
-    }
-
-    fn syn(&mut self) {
-        self.emit_raw(EV_SYN, SYN_REPORT, 0);
-    }
-
-    pub fn emit_key_raw(&mut self, code: u16, value: i32) {
-        self.emit_raw(EV_KEY, code, value);
-        self.syn();
-    }
-
-    pub fn send_key(&mut self, code: u16, down: bool) {
-        self.emit_key_raw(code, if down { 1 } else { 0 });
-    }
-
-    pub fn tap_key(&mut self, code: u16) {
-        self.send_key(code, true);
-        self.send_key(code, false);
-    }
-
-    pub fn tap_mouse(&mut self, button: u16) {
-        self.tap_key(button);
-    }
-
-    pub fn type_text(&mut self, text: &str) {
-        for ch in text.chars().take(512) {
-            if let Some((code, shift)) = ascii_to_evdev(ch) {
-                if shift {
-                    self.send_combo(&[KEY_LEFTSHIFT, code]);
-                } else {
-                    self.tap_key(code);
-                }
-            }
-        }
-    }
-
-    pub fn send_combo(&mut self, codes: &[u16]) {
-        for &c in codes {
-            self.emit_raw(EV_KEY, c, 1);
-        }
-        self.syn();
-        for &c in codes.iter().rev() {
-            self.emit_raw(EV_KEY, c, 0);
-        }
-        self.syn();
-    }
-
-    pub fn scroll(&mut self, delta: i32) {
-        self.emit_raw(EV_REL, REL_WHEEL, delta);
-        self.syn();
-    }
-}
-
-impl Drop for UinputEmitter {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = libc::ioctl(self.file.as_raw_fd(), UI_DEV_DESTROY);
-        }
-    }
-}
-
 /// Maps a Bragi key-bitfield index to a canonical key ID.
 fn key_id_for_bit(bit: usize, keymap: Option<&Keymap>) -> Option<String> {
     if let Some(km) = keymap {
@@ -637,37 +410,6 @@ fn key_id_for_bit(bit: usize, keymap: Option<&Keymap>) -> Option<String> {
         137 => Some("ctrlwheelb".into()),
         _ => None,
     }
-}
-
-fn ascii_to_evdev(ch: char) -> Option<(u16, bool)> {
-    let pair = match ch {
-        'a' => (30, false), 'b' => (48, false), 'c' => (46, false), 'd' => (32, false),
-        'e' => (18, false), 'f' => (33, false), 'g' => (34, false), 'h' => (35, false),
-        'i' => (23, false), 'j' => (36, false), 'k' => (37, false), 'l' => (38, false),
-        'm' => (50, false), 'n' => (49, false), 'o' => (24, false), 'p' => (25, false),
-        'q' => (16, false), 'r' => (19, false), 's' => (31, false), 't' => (20, false),
-        'u' => (22, false), 'v' => (47, false), 'w' => (17, false), 'x' => (45, false),
-        'y' => (21, false), 'z' => (44, false),
-        'A'..='Z' => {
-            let (c, _) = ascii_to_evdev(ch.to_ascii_lowercase())?;
-            (c, true)
-        }
-        '1' => (2, false), '2' => (3, false), '3' => (4, false), '4' => (5, false),
-        '5' => (6, false), '6' => (7, false), '7' => (8, false), '8' => (9, false),
-        '9' => (10, false), '0' => (11, false),
-        '!' => (2, true), '@' => (3, true), '#' => (4, true), '$' => (5, true),
-        '%' => (6, true), '^' => (7, true), '&' => (8, true), '*' => (9, true),
-        '(' => (10, true), ')' => (11, true),
-        ' ' => (57, false), '\n' => (28, false), '\t' => (15, false),
-        '-' => (12, false), '_' => (12, true), '=' => (13, false), '+' => (13, true),
-        '[' => (26, false), '{' => (26, true), ']' => (27, false), '}' => (27, true),
-        '\\' => (43, false), '|' => (43, true), ';' => (39, false), ':' => (39, true),
-        '\'' => (40, false), '"' => (40, true), '`' => (41, false), '~' => (41, true),
-        ',' => (51, false), '<' => (51, true), '.' => (52, false), '>' => (52, true),
-        '/' => (53, false), '?' => (53, true),
-        _ => return None,
-    };
-    Some(pair)
 }
 
 /// Guard holding an active `EVIOCGRAB` interceptor thread; always ungrabs on drop.
@@ -746,12 +488,16 @@ impl InputRouter {
     }
 
     fn sync_indicators(&self) {
-        let ind = Indicators {
+        let wheel_color = self
+            .config
+            .lock()
+            .map(|c| c.current_wheel_profile().color)
+            .unwrap_or([0, 210, 255]);
+        self.engine.set_indicators(Indicators {
             win_lock: self.win_lock.load(Ordering::Relaxed),
-            wheel_color: self.config().current_wheel_profile().color,
+            wheel_color,
             show_wheel: true,
-        };
-        self.engine.set_indicators(ind);
+        });
     }
 
     pub fn win_lock(&self) -> bool {
@@ -765,7 +511,6 @@ impl InputRouter {
     }
 
     /// Safely grab the keyboard's evdev node ONLY after opening `/dev/uinput`.
-    /// Enables real Win-Lock suppression and zero-double-type remapping of any key.
     pub fn start_evdev_grab(self: &Arc<Self>) -> Option<GrabGuard> {
         let Some(path) = find_keyboard_event() else {
             eprintln!("input: no keyboard evdev node found for grab");
@@ -798,7 +543,10 @@ impl InputRouter {
             eprintln!("input: EVIOCGRAB failed on {}", path.display());
             return None;
         }
-        println!("input: grabbed {} for Win-Lock & full remapping", path.display());
+        println!(
+            "input: grabbed {} for Win-Lock & full remapping",
+            path.display()
+        );
 
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = stop.clone();
@@ -860,35 +608,31 @@ impl InputRouter {
     }
 
     fn handle_evdev_key(&self, code: u16, value: i32) {
-        // Real Win-Lock: drop Super/Win keys before forwarding.
-        if self.win_lock.load(Ordering::Relaxed) && (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) {
+        if self.win_lock.load(Ordering::Relaxed) && (code == KEY_LEFTMETA || code == KEY_RIGHTMETA)
+        {
             return;
         }
-        // Check explicit remapping for this physical key.
-        let key_id = self
-            .keymap
-            .and_then(|km| km.keys.iter().find(|k| k.evdev == Some(code)))
-            .map(|k| k.id.clone());
-        if let Some(id) = key_id {
-            let explicit = self
-                .config
+        // Look up the explicit binding in-place without cloning BindingsConfig.
+        let explicit = self.keymap.and_then(|km| {
+            let key = km.keys.iter().find(|k| k.evdev == Some(code))?;
+            self.config
                 .lock()
                 .ok()
-                .and_then(|cfg| cfg.bindings.get(&id).cloned());
-            if let Some(action) = explicit {
-                match action {
-                    Action::Disabled => return,
-                    Action::Default => {}
-                    Action::Key { code: target } => {
-                        self.with_emitter(|em| em.emit_key_raw(target, value));
-                        return;
+                .and_then(|cfg| cfg.bindings.get(&key.id).cloned())
+        });
+        if let Some(action) = explicit {
+            match action {
+                Action::Disabled => return,
+                Action::Default => {}
+                Action::Key { code: target } => {
+                    self.with_emitter(|em| em.emit_key_raw(target, value));
+                    return;
+                }
+                other => {
+                    if value == 1 {
+                        self.dispatch_action(other);
                     }
-                    other => {
-                        if value == 1 {
-                            self.dispatch_action(other);
-                        }
-                        return;
-                    }
+                    return;
                 }
             }
         }
@@ -902,40 +646,31 @@ impl InputRouter {
             .unwrap_or_default()
     }
 
-    pub fn set_binding(&self, key_id: &str, action: Action) -> Result<BindingsConfig, String> {
-        let cfg = self.store.set_binding(key_id, action)?;
+    fn replace_config(&self, cfg: BindingsConfig, notify: bool) -> BindingsConfig {
         if let Ok(mut g) = self.config.lock() {
             *g = cfg.clone();
         }
-        Ok(cfg)
+        if notify {
+            self.sync_indicators();
+            self.notify_state();
+        }
+        cfg
+    }
+
+    pub fn set_binding(&self, key_id: &str, action: Action) -> Result<BindingsConfig, String> {
+        Ok(self.replace_config(self.store.set_binding(key_id, action)?, false))
     }
 
     pub fn clear_binding(&self, key_id: &str) -> Result<BindingsConfig, String> {
-        let cfg = self.store.clear_binding(key_id)?;
-        if let Ok(mut g) = self.config.lock() {
-            *g = cfg.clone();
-        }
-        Ok(cfg)
+        Ok(self.replace_config(self.store.clear_binding(key_id)?, false))
     }
 
     pub fn set_wheel_mode(&self, mode: WheelMode) -> Result<BindingsConfig, String> {
-        let cfg = self.store.set_wheel_mode(mode)?;
-        if let Ok(mut g) = self.config.lock() {
-            *g = cfg.clone();
-        }
-        self.sync_indicators();
-        self.notify_state();
-        Ok(cfg)
+        Ok(self.replace_config(self.store.set_wheel_mode(mode)?, true))
     }
 
     pub fn set_active_wheel(&self, id: &str) -> Result<BindingsConfig, String> {
-        let cfg = self.store.set_active_wheel(id)?;
-        if let Ok(mut g) = self.config.lock() {
-            *g = cfg.clone();
-        }
-        self.sync_indicators();
-        self.notify_state();
-        Ok(cfg)
+        Ok(self.replace_config(self.store.set_active_wheel(id)?, true))
     }
 
     pub fn save_wheel_profiles(
@@ -943,27 +678,15 @@ impl InputRouter {
         profiles: Vec<WheelProfile>,
         active_id: &str,
     ) -> Result<BindingsConfig, String> {
-        let cfg = self.store.save_wheel_profiles(profiles, active_id)?;
-        if let Ok(mut g) = self.config.lock() {
-            *g = cfg.clone();
-        }
-        self.sync_indicators();
-        self.notify_state();
-        Ok(cfg)
+        Ok(self.replace_config(self.store.save_wheel_profiles(profiles, active_id)?, true))
     }
 
-    /// Replace and persist the entire bindings + wheel-mode configuration.
     pub fn apply_config(&self, cfg: BindingsConfig) -> Result<(), String> {
         self.store.save(&cfg)?;
-        if let Ok(mut g) = self.config.lock() {
-            *g = cfg;
-        }
-        self.sync_indicators();
-        self.notify_state();
+        self.replace_config(cfg, true);
         Ok(())
     }
 
-    /// Detect rising edges between `prev_bits` and `bits` and return bit indices.
     pub fn detect_rising_edges(&self, bits: &[u8]) -> Vec<usize> {
         let Ok(mut prev) = self.prev_bits.lock() else {
             return Vec::new();
@@ -1023,9 +746,17 @@ impl InputRouter {
     }
 
     fn handle_dial(&self, delta: i32) {
-        let profile = self.config().current_wheel_profile();
-        let action = if delta > 0 { profile.cw } else { profile.ccw };
-        self.dispatch_action(action);
+        let action = self
+            .config
+            .lock()
+            .ok()
+            .map(|c| {
+                let p = c.current_wheel_profile();
+                if delta > 0 { p.cw } else { p.ccw }
+            });
+        if let Some(action) = action {
+            self.dispatch_action(action);
+        }
     }
 
     fn cycle_wheel_profile(&self) {
@@ -1054,7 +785,6 @@ impl InputRouter {
             return;
         }
 
-        // Sensible built-in defaults for Corsair-only keys when unbound.
         match key_id {
             "ctrlwheelb" => self.cycle_wheel_profile(),
             "profswitch" => self.cycle_profile(),
@@ -1141,27 +871,11 @@ impl InputRouter {
     }
 
     fn dispatch_system(&self, action: SystemAction) {
-        let code = match action {
-            SystemAction::VolumeUp => Some(KEY_VOLUMEUP),
-            SystemAction::VolumeDown => Some(KEY_VOLUMEDOWN),
-            SystemAction::Mute => Some(KEY_MUTE),
-            SystemAction::MicMute => Some(KEY_MICMUTE),
-            SystemAction::PlayPause => Some(KEY_PLAYPAUSE),
-            SystemAction::Stop => Some(KEY_STOPCD),
-            SystemAction::NextTrack => Some(KEY_NEXTSONG),
-            SystemAction::PrevTrack => Some(KEY_PREVIOUSSONG),
-            SystemAction::ScreenBrightnessUp => Some(KEY_BRIGHTNESSUP),
-            SystemAction::ScreenBrightnessDown => Some(KEY_BRIGHTNESSDOWN),
-            SystemAction::Sleep => Some(KEY_SLEEP),
-            SystemAction::Screenshot => Some(KEY_SYSRQ),
-            SystemAction::Calculator => Some(KEY_CALC),
-            SystemAction::BrowserHome => Some(KEY_HOMEPAGE),
-            SystemAction::BrowserBack => Some(KEY_BACK),
-            SystemAction::BrowserForward => Some(KEY_FORWARD),
-            SystemAction::BrowserRefresh => Some(KEY_REFRESH),
-            SystemAction::FileManager => Some(KEY_FILE),
-            SystemAction::Mail => Some(KEY_MAIL),
-            SystemAction::Search => Some(KEY_SEARCH),
+        if let Some(code) = system_action_key_code(action) {
+            self.with_emitter(|em| em.tap_key(code));
+            return;
+        }
+        match action {
             SystemAction::LockScreen => {
                 let _ = Command::new("loginctl")
                     .arg("lock-session")
@@ -1169,17 +883,12 @@ impl InputRouter {
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn();
-                None
             }
             SystemAction::ToggleWinLock => {
                 let prev = self.win_lock.load(Ordering::Relaxed);
                 self.set_win_lock(!prev);
-                None
             }
-            SystemAction::CycleWheelMode => {
-                self.cycle_wheel_profile();
-                None
-            }
+            SystemAction::CycleWheelMode => self.cycle_wheel_profile(),
             SystemAction::ToggleLighting => {
                 if self.engine.current() != "off" {
                     let _ = self.engine.set(EffectSpec::Off);
@@ -1189,11 +898,8 @@ impl InputRouter {
                     }
                 }
                 self.notify_state();
-                None
             }
-        };
-        if let Some(code) = code {
-            self.with_emitter(|em| em.tap_key(code));
+            _ => {}
         }
     }
 
@@ -1280,36 +986,27 @@ mod tests {
         let mut bits = [0u8; 24];
         bits[16] = 0b0000_1000; // bit 131 (g1)
         assert_eq!(router.detect_rising_edges(&bits), vec![131]);
-        // Holding the key does not re-fire.
         assert!(router.detect_rising_edges(&bits).is_empty());
-        // Releasing clears the bit.
         bits[16] = 0;
         assert!(router.detect_rising_edges(&bits).is_empty());
-        // Pressing again fires once more.
         bits[16] = 0b0000_1000;
         assert_eq!(router.detect_rising_edges(&bits), vec![131]);
         engine.shutdown();
     }
 
     #[test]
-    fn wheel_mode_cycles_and_parses() {
+    fn wheel_mode_parses_legacy_names() {
         assert_eq!(WheelMode::parse("volume"), Some(WheelMode::Volume));
         assert_eq!(WheelMode::parse("bright"), Some(WheelMode::Brightness));
         assert_eq!(WheelMode::parse("zoom"), Some(WheelMode::Zoom));
         assert_eq!(WheelMode::parse("bogus"), None);
-        assert_eq!(WheelMode::Volume.next(), WheelMode::Brightness);
-        assert_eq!(WheelMode::Zoom.next(), WheelMode::AppSwitch);
-        assert_eq!(WheelMode::AppSwitch.next(), WheelMode::Volume);
-        assert_eq!(WheelMode::AppSwitch.ring_color(), [255, 77, 141]);
-        assert_eq!(ascii_to_evdev('A'), Some((30, true)));
-        assert_eq!(ascii_to_evdev('a'), Some((30, false)));
     }
 
     #[test]
     fn wheel_profiles_cycle_skips_disabled_and_round_trips() {
         let mut cfg = BindingsConfig::default();
         assert_eq!(cfg.wheel_profiles.len(), 6);
-        cfg.wheel_profiles[1].enabled = false; // skip brightness
+        cfg.wheel_profiles[1].enabled = false;
         let next = cfg.cycle_wheel();
         assert_eq!(next.id, "scroll");
         assert_eq!(cfg.active_wheel, "scroll");

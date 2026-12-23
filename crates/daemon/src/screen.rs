@@ -81,9 +81,7 @@ async fn await_portal_response(
     let mut stream = proxy.receive_signal("Response").await.ok()?;
     let msg = tokio::time::timeout(
         Duration::from_secs(15),
-        std::future::poll_fn(|cx| {
-            zbus::export::futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
-        }),
+        crate::config::next_stream_item(&mut stream),
     )
     .await
     .ok()??;
@@ -228,8 +226,9 @@ impl ScreenSampler {
         let pid_bg = child_pid.clone();
 
         thread::spawn(move || {
-            let mut raw = vec![0u8; FRAME_BYTES];
+            let mut raw = [0u8; FRAME_BYTES];
             let mut smooth = vec![[0.0f32; 3]; GRID_W * GRID_H];
+            let mut next = vec![[0u8; 3]; GRID_W * GRID_H];
 
             while !stop_bg.load(Ordering::Relaxed) {
                 let captured = negotiate_wayland_screencast()
@@ -252,21 +251,20 @@ impl ScreenSampler {
                     if stdout.read_exact(&mut raw).is_err() {
                         break;
                     }
-                    let mut next = Vec::with_capacity(GRID_W * GRID_H);
                     for (i, chunk) in raw.as_chunks::<3>().0.iter().enumerate() {
                         let boosted = boost_saturation(*chunk);
                         for ch in 0..3 {
                             smooth[i][ch] =
                                 smooth[i][ch] * 0.65 + f32::from(boosted[ch]) * 0.35;
                         }
-                        next.push([
+                        next[i] = [
                             smooth[i][0].round() as u8,
                             smooth[i][1].round() as u8,
                             smooth[i][2].round() as u8,
-                        ]);
+                        ];
                     }
                     if let Ok(mut guard) = grid_bg.lock() {
-                        *guard = next;
+                        guard.copy_from_slice(&next);
                     }
                 }
 

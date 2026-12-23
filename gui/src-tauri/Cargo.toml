@@ -1,9 +1,9 @@
 [package]
-name = "ckb-gui"
+name = "ckb-rust-gui"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
-description = "On-demand GUI for the ckb daemon"
+description = "On-demand GUI for the ckb-rust daemon"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -12,3 +12,9 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 zbus = "5"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+strip = true

@@ -1,13 +1,13 @@
 [Unit]
-Description=ckb daemon (Corsair device driver)
-Documentation=https://github.com/ckb-parity
+Description=ckb-rust daemon (Corsair device driver)
+Documentation=https://github.com/ckb-next/ckb-next
 After=dbus.service
 
 [Service]
 Type=simple
 # --engine takes exclusive control of the device and drives lighting.
 # Leave it out when another RGB driver (ckb-next, OpenRGB) owns the device.
-ExecStart=%h/.local/bin/ckb-daemon --engine
+ExecStart=%h/.local/bin/ckb-rust-daemon --engine
 Restart=on-failure
 RestartSec=2
 

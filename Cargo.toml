@@ -9,4 +9,7 @@ edition = "2021"
 license = "GPL-2.0-or-later"
 
 [profile.release]
-lto = true
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+strip = true

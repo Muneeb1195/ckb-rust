@@ -3,7 +3,7 @@
 //! Finds the Corsair vendor interface (the one with an interrupt OUT
 //! endpoint), detaches the kernel driver for it, and exchanges Bragi packets
 //! via interrupt transfers. Requires udev access to the device node - see
-//! `linux/udev/70-ckb-parity.rules`.
+//! `packaging/udev/70-ckb-rust.rules`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

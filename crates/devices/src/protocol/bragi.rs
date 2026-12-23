@@ -277,13 +277,51 @@ impl Codec {
     }
 }
 
+/// Convert a Bragi `POLLRATE` register index into Hz.
+pub fn poll_hz(index: u8) -> Option<u16> {
+    match index {
+        1 => Some(125),
+        2 => Some(250),
+        3 => Some(500),
+        4 => Some(1000),
+        5 => Some(2000),
+        6 => Some(4000),
+        7 => Some(8000),
+        _ => None,
+    }
+}
+
+/// Convert a polling rate in Hz into a Bragi `POLLRATE` register index.
+pub fn poll_index(hz: u16) -> Option<u8> {
+    match hz {
+        125 => Some(1),
+        250 => Some(2),
+        500 => Some(3),
+        1000 => Some(4),
+        2000 => Some(5),
+        4000 => Some(6),
+        8000 => Some(7),
+        _ => None,
+    }
+}
+
+/// Encode a per-LED color frame into a caller-owned buffer (`out`) using the
+/// standard lighting handle layout (`BRAGI_RES_LIGHTING`): all red bytes, then
+/// all green, then all blue. Reuses `out`'s existing allocation.
+pub fn lighting_payload_into(colors: &[[u8; 3]], out: &mut Vec<u8>) {
+    let total = colors.len() * 3;
+    out.clear();
+    out.reserve(total.saturating_sub(out.capacity()));
+    for channel in 0..3 {
+        out.extend(colors.iter().map(|c| c[channel]));
+    }
+}
+
 /// Encode a per-LED color frame for the standard lighting handle
 /// (`BRAGI_RES_LIGHTING`): all red bytes, then all green, then all blue.
 pub fn lighting_payload(colors: &[[u8; 3]]) -> Vec<u8> {
     let mut out = Vec::with_capacity(colors.len() * 3);
-    for channel in 0..3 {
-        out.extend(colors.iter().map(|c| c[channel]));
-    }
+    lighting_payload_into(colors, &mut out);
     out
 }
 
@@ -325,6 +363,34 @@ mod lighting_tests {
     fn k100_frame_size() {
         let colors = vec![[0u8; 3]; 193];
         assert_eq!(lighting_payload(&colors).len(), 193 * 3);
+    }
+
+    #[test]
+    fn lighting_payload_into_reuses_buffer() {
+        let colors = [[10, 20, 30], [40, 50, 60]];
+        let mut buf = Vec::with_capacity(64);
+        let ptr = buf.as_ptr();
+        lighting_payload_into(&colors, &mut buf);
+        assert_eq!(buf, vec![10, 40, 20, 50, 30, 60]);
+        assert_eq!(buf.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn poll_rate_round_trip() {
+        for (idx, hz) in [
+            (1, 125),
+            (2, 250),
+            (3, 500),
+            (4, 1000),
+            (5, 2000),
+            (6, 4000),
+            (7, 8000),
+        ] {
+            assert_eq!(poll_hz(idx), Some(hz));
+            assert_eq!(poll_index(hz), Some(idx));
+        }
+        assert_eq!(poll_hz(0), None);
+        assert_eq!(poll_index(750), None);
     }
 }
 

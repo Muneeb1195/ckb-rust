@@ -44,8 +44,15 @@ impl Layout {
 
 /// Something that can paint a frame at a point in time.
 pub trait Effect: Send {
-    /// Render `leds` colors at time `t` (seconds) using the device `layout`.
-    fn render(&mut self, t: f32, leds: usize, layout: &Layout) -> Vec<Rgb>;
+    /// Render colors into `out` at time `t` (seconds) using the device `layout`.
+    fn render(&mut self, t: f32, layout: &Layout, out: &mut [Rgb]);
+}
+
+#[cfg(test)]
+fn render_vec(effect: &mut dyn Effect, t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
+    let mut out = vec![[0u8; 3]; leds];
+    effect.render(t, layout, &mut out);
+    out
 }
 
 fn scale(c: Rgb, level: f32) -> Rgb {
@@ -63,8 +70,8 @@ fn mix(a: Rgb, b: Rgb, f: f32) -> Rgb {
 pub struct Static(pub Rgb);
 
 impl Effect for Static {
-    fn render(&mut self, _t: f32, leds: usize, _layout: &Layout) -> Vec<Rgb> {
-        vec![self.0; leds]
+    fn render(&mut self, _t: f32, _layout: &Layout, out: &mut [Rgb]) {
+        out.fill(self.0);
     }
 }
 
@@ -75,13 +82,12 @@ pub struct Rainbow {
 }
 
 impl Effect for Rainbow {
-    fn render(&mut self, t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
-        (0..leds)
-            .map(|i| {
-                let hue = (layout.x_of(i, leds) + t * self.speed).fract();
-                hsv_to_rgb(hue, 1.0, 1.0)
-            })
-            .collect()
+    fn render(&mut self, t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
+        for (i, dst) in out.iter_mut().enumerate() {
+            let hue = (layout.x_of(i, leds) + t * self.speed).fract();
+            *dst = hsv_to_rgb(hue, 1.0, 1.0);
+        }
     }
 }
 
@@ -93,10 +99,10 @@ pub struct Breathing {
 }
 
 impl Effect for Breathing {
-    fn render(&mut self, t: f32, leds: usize, _layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, t: f32, _layout: &Layout, out: &mut [Rgb]) {
         let level = ((t * self.speed * std::f32::consts::TAU).sin() + 1.0) / 2.0;
         let c = scale(self.color, level.max(0.04));
-        vec![c; leds]
+        out.fill(c);
     }
 }
 
@@ -111,14 +117,13 @@ pub struct Wave {
 }
 
 impl Effect for Wave {
-    fn render(&mut self, t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
-        (0..leds)
-            .map(|i| {
-                let phase = layout.x_of(i, leds) * self.waves - t * self.speed;
-                let level = ((phase * std::f32::consts::TAU).sin() + 1.0) / 2.0;
-                scale(self.color, level)
-            })
-            .collect()
+    fn render(&mut self, t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
+        for (i, dst) in out.iter_mut().enumerate() {
+            let phase = layout.x_of(i, leds) * self.waves - t * self.speed;
+            let level = ((phase * std::f32::consts::TAU).sin() + 1.0) / 2.0;
+            *dst = scale(self.color, level);
+        }
     }
 }
 
@@ -130,19 +135,18 @@ pub struct Gradient {
 }
 
 impl Effect for Gradient {
-    fn render(&mut self, _t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
-        (0..leds)
-            .map(|i| {
-                let f = if leds <= 1 {
-                    0.0
-                } else if layout.positions.get(i).and_then(|p| *p).is_some() {
-                    layout.x_of(i, leds)
-                } else {
-                    i as f32 / (leds - 1) as f32
-                };
-                mix(self.from, self.to, f)
-            })
-            .collect()
+    fn render(&mut self, _t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
+        for (i, dst) in out.iter_mut().enumerate() {
+            let f = if leds <= 1 {
+                0.0
+            } else if layout.positions.get(i).and_then(|p| *p).is_some() {
+                layout.x_of(i, leds)
+            } else {
+                i as f32 / (leds - 1) as f32
+            };
+            *dst = mix(self.from, self.to, f);
+        }
     }
 }
 
@@ -154,10 +158,10 @@ pub struct Pulse {
 }
 
 impl Effect for Pulse {
-    fn render(&mut self, t: f32, leds: usize, _layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, t: f32, _layout: &Layout, out: &mut [Rgb]) {
         let phase = (t * self.speed).fract();
         let level = (1.0 - phase).powi(3);
-        vec![scale(self.color, level); leds]
+        out.fill(scale(self.color, level));
     }
 }
 
@@ -169,24 +173,23 @@ pub struct Comet {
 }
 
 impl Effect for Comet {
-    fn render(&mut self, t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
         if leds == 0 {
-            return Vec::new();
+            return;
         }
         let head = (t * self.speed).fract();
         let tail = 0.28f32;
-        (0..leds)
-            .map(|i| {
-                let x = layout.x_of(i, leds);
-                let d = (head - x).rem_euclid(1.0);
-                let level = if d <= tail {
-                    (1.0 - d / tail).powi(2)
-                } else {
-                    0.0
-                };
-                scale(self.color, level)
-            })
-            .collect()
+        for (i, dst) in out.iter_mut().enumerate() {
+            let x = layout.x_of(i, leds);
+            let d = (head - x).rem_euclid(1.0);
+            let level = if d <= tail {
+                (1.0 - d / tail).powi(2)
+            } else {
+                0.0
+            };
+            *dst = scale(self.color, level);
+        }
     }
 }
 
@@ -199,26 +202,25 @@ pub struct Visor {
 }
 
 impl Effect for Visor {
-    fn render(&mut self, t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
         if leds == 0 {
-            return Vec::new();
+            return;
         }
         let head = (t * self.speed).fract();
         let width = 0.22f32;
-        (0..leds)
-            .map(|i| {
-                let x = layout.x_of(i, leds);
-                let raw = (head - x).abs();
-                let d = raw.min(1.0 - raw);
-                if d >= width {
-                    [0, 0, 0]
-                } else {
-                    let f = d / width;
-                    let fade = ((1.0 - f) * 1.6).min(1.0);
-                    scale(mix(self.from, self.to, f), fade)
-                }
-            })
-            .collect()
+        for (i, dst) in out.iter_mut().enumerate() {
+            let x = layout.x_of(i, leds);
+            let raw = (head - x).abs();
+            let d = raw.min(1.0 - raw);
+            *dst = if d >= width {
+                [0, 0, 0]
+            } else {
+                let f = d / width;
+                let fade = ((1.0 - f) * 1.6).min(1.0);
+                scale(mix(self.from, self.to, f), fade)
+            };
+        }
     }
 }
 
@@ -271,9 +273,11 @@ impl Raindrops {
 }
 
 impl Effect for Raindrops {
-    fn render(&mut self, t: f32, leds: usize, _layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, t: f32, _layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
         if self.levels.len() != leds {
-            self.levels = vec![0.0; leds];
+            self.levels.resize(leds, 0.0);
+            self.levels.fill(0.0);
             self.initialized = false;
         }
         let tick = (t.max(0.0) * self.speed * 12.0) as u64;
@@ -290,10 +294,9 @@ impl Effect for Raindrops {
             }
             self.last_tick = tick.max(self.last_tick);
         }
-        self.levels
-            .iter()
-            .map(|&level| scale(self.color, level))
-            .collect()
+        for (dst, &level) in out.iter_mut().zip(self.levels.iter()) {
+            *dst = scale(self.color, level);
+        }
     }
 }
 
@@ -305,10 +308,10 @@ pub struct PerKey {
 }
 
 impl Effect for PerKey {
-    fn render(&mut self, _t: f32, leds: usize, _layout: &Layout) -> Vec<Rgb> {
-        (0..leds)
-            .map(|i| self.colors.get(i).copied().flatten().unwrap_or([0, 0, 0]))
-            .collect()
+    fn render(&mut self, _t: f32, _layout: &Layout, out: &mut [Rgb]) {
+        for (i, dst) in out.iter_mut().enumerate() {
+            *dst = self.colors.get(i).copied().flatten().unwrap_or([0, 0, 0]);
+        }
     }
 }
 
@@ -321,6 +324,7 @@ pub struct KeyReactive {
     pub speed: f32,
     reactive: Arc<ReactiveState>,
     keymap: Option<&'static Keymap>,
+    levels: Vec<f32>,
 }
 
 impl KeyReactive {
@@ -337,19 +341,24 @@ impl KeyReactive {
             speed,
             reactive,
             keymap,
+            levels: Vec::new(),
         }
     }
 }
 
 impl Effect for KeyReactive {
-    fn render(&mut self, _t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, _t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
         let fade_secs = (1.0 / self.speed.max(0.05)).min(5.0);
         let fade_dur = Duration::from_secs_f32(fade_secs);
 
         if let Some(km) = self.keymap {
             let active = self.reactive.active_keys(fade_dur);
             if !active.is_empty() {
-                let mut levels = vec![0.0f32; leds];
+                if self.levels.len() != leds {
+                    self.levels.resize(leds, 0.0);
+                }
+                self.levels.fill(0.0);
                 for (code, elapsed) in active {
                     let Some(target) = km.led_for_evdev(code) else {
                         continue;
@@ -357,7 +366,7 @@ impl Effect for KeyReactive {
                     let left = (1.0 - elapsed.as_secs_f32() / fade_secs).clamp(0.0, 1.0);
                     let intensity = left.powf(1.6);
                     if target < leds {
-                        levels[target] = levels[target].max(intensity);
+                        self.levels[target] = self.levels[target].max(intensity);
                     }
                     // Subtle halo on immediate physical neighbors.
                     if let Some((tx, ty)) = layout.positions.get(target).copied().flatten() {
@@ -371,16 +380,16 @@ impl Effect for KeyReactive {
                                 let dist = (dx * dx + dy * dy).sqrt();
                                 if dist < 0.06 {
                                     let halo = intensity * (1.0 - dist / 0.06) * 0.4;
-                                    levels[i] = levels[i].max(halo);
+                                    self.levels[i] = self.levels[i].max(halo);
                                 }
                             }
                         }
                     }
                 }
-                return levels
-                    .into_iter()
-                    .map(|lvl| mix(self.base, self.flash, lvl))
-                    .collect();
+                for (dst, &lvl) in out.iter_mut().zip(self.levels.iter()) {
+                    *dst = mix(self.base, self.flash, lvl);
+                }
+                return;
             }
         }
 
@@ -391,7 +400,7 @@ impl Effect for KeyReactive {
             }
             _ => 0.0,
         };
-        vec![mix(self.base, self.flash, level); leds]
+        out.fill(mix(self.base, self.flash, level));
     }
 }
 
@@ -425,7 +434,7 @@ impl Thermal {
 }
 
 impl Effect for Thermal {
-    fn render(&mut self, _t: f32, leds: usize, _layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, _t: f32, _layout: &Layout, out: &mut [Rgb]) {
         let now = Instant::now();
         let temp = match self.last {
             Some((at, temp)) if now.duration_since(at).as_millis() < 500 => temp,
@@ -435,7 +444,7 @@ impl Effect for Thermal {
                 temp
             }
         };
-        vec![temperature_color(temp); leds]
+        out.fill(temperature_color(temp));
     }
 }
 
@@ -472,7 +481,7 @@ impl Load {
 }
 
 impl Effect for Load {
-    fn render(&mut self, _t: f32, leds: usize, _layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, _t: f32, _layout: &Layout, out: &mut [Rgb]) {
         let now = Instant::now();
         let load = match self.last {
             Some((at, load)) if now.duration_since(at).as_millis() < 300 => load,
@@ -482,7 +491,7 @@ impl Effect for Load {
                 load
             }
         };
-        vec![load_color(load); leds]
+        out.fill(load_color(load));
     }
 }
 
@@ -493,6 +502,7 @@ pub struct Ripple {
     pub speed: f32,
     reactive: Arc<ReactiveState>,
     keymap: Option<&'static Keymap>,
+    levels: Vec<f32>,
 }
 
 impl Ripple {
@@ -509,17 +519,22 @@ impl Ripple {
             speed,
             reactive,
             keymap,
+            levels: Vec::new(),
         }
     }
 }
 
 impl Effect for Ripple {
-    fn render(&mut self, _t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, _t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
         let speed = self.speed.max(0.1);
         let max_age_secs = (1.6 / speed).min(4.0);
         let max_age = Duration::from_secs_f32(max_age_secs);
         let ring_half = 0.09f32;
-        let mut levels = vec![0.0f32; leds];
+        if self.levels.len() != leds {
+            self.levels.resize(leds, 0.0);
+        }
+        self.levels.fill(0.0);
 
         if let Some(km) = self.keymap {
             let active = self.reactive.active_keys(max_age);
@@ -531,7 +546,7 @@ impl Effect for Ripple {
                 let age = elapsed.as_secs_f32();
                 let radius = age * speed * 0.65;
                 let fade = (1.0 - age / max_age_secs).clamp(0.0, 1.0);
-                for (i, lvl) in levels.iter_mut().enumerate() {
+                for (i, lvl) in self.levels.iter_mut().enumerate() {
                     let (px, py) = layout.pos_of(i, leds);
                     let dx = px - ox;
                     let dy = (py - oy) * 0.45;
@@ -548,7 +563,7 @@ impl Effect for Ripple {
             if age < max_age_secs {
                 let radius = age * speed * 0.65;
                 let fade = (1.0 - age / max_age_secs).clamp(0.0, 1.0);
-                for (i, lvl) in levels.iter_mut().enumerate() {
+                for (i, lvl) in self.levels.iter_mut().enumerate() {
                     let (px, py) = layout.pos_of(i, leds);
                     let dist = ((px - 0.5).powi(2) + (py - 0.5).powi(2)).sqrt();
                     let delta = (dist - radius).abs();
@@ -559,10 +574,9 @@ impl Effect for Ripple {
             }
         }
 
-        levels
-            .into_iter()
-            .map(|lvl| mix(self.base, self.flash, lvl))
-            .collect()
+        for (dst, &lvl) in out.iter_mut().zip(self.levels.iter()) {
+            *dst = mix(self.base, self.flash, lvl);
+        }
     }
 }
 
@@ -584,29 +598,29 @@ impl AudioVis {
 }
 
 impl Effect for AudioVis {
-    fn render(&mut self, _t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, _t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
         let bands = self.spectrum.snapshot();
-        (0..leds)
-            .map(|i| {
-                let (x, y) = layout.pos_of(i, leds);
-                let band = ((x * BANDS as f32) as usize).min(BANDS - 1);
-                let level = bands[band].clamp(0.0, 1.0);
-                if level <= 0.01 {
-                    return [0, 0, 0];
-                }
-                let height = (1.0 - y).clamp(0.0, 1.0);
-                if height <= level {
-                    mix(self.low, self.high, height)
+        for (i, dst) in out.iter_mut().enumerate() {
+            let (x, y) = layout.pos_of(i, leds);
+            let band = ((x * BANDS as f32) as usize).min(BANDS - 1);
+            let level = bands[band].clamp(0.0, 1.0);
+            if level <= 0.01 {
+                *dst = [0, 0, 0];
+                continue;
+            }
+            let height = (1.0 - y).clamp(0.0, 1.0);
+            *dst = if height <= level {
+                mix(self.low, self.high, height)
+            } else {
+                let edge = (height - level) / 0.14;
+                if edge < 1.0 {
+                    scale(mix(self.low, self.high, height), 1.0 - edge)
                 } else {
-                    let edge = (height - level) / 0.14;
-                    if edge < 1.0 {
-                        scale(mix(self.low, self.high, height), 1.0 - edge)
-                    } else {
-                        [0, 0, 0]
-                    }
+                    [0, 0, 0]
                 }
-            })
-            .collect()
+            };
+        }
     }
 }
 
@@ -622,14 +636,13 @@ impl ScreenAmbilight {
 }
 
 impl Effect for ScreenAmbilight {
-    fn render(&mut self, _t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
+    fn render(&mut self, _t: f32, layout: &Layout, out: &mut [Rgb]) {
+        let leds = out.len();
         let grid = self.sampler.snapshot();
-        (0..leds)
-            .map(|i| {
-                let (x, y) = layout.pos_of(i, leds);
-                sample_grid(&grid, x, y)
-            })
-            .collect()
+        for (i, dst) in out.iter_mut().enumerate() {
+            let (x, y) = layout.pos_of(i, leds);
+            *dst = sample_grid(&grid, x, y);
+        }
     }
 }
 
@@ -689,15 +702,28 @@ pub struct Layer {
 /// blend mode, and optional per-LED masks.
 pub struct LayerStack {
     pub layers: Vec<Layer>,
+    scratch: Vec<Rgb>,
+}
+
+impl LayerStack {
+    pub fn new(layers: Vec<Layer>) -> Self {
+        Self {
+            layers,
+            scratch: Vec::new(),
+        }
+    }
 }
 
 impl Effect for LayerStack {
-    fn render(&mut self, t: f32, leds: usize, layout: &Layout) -> Vec<Rgb> {
-        let mut out = vec![[0u8; 3]; leds];
+    fn render(&mut self, t: f32, layout: &Layout, out: &mut [Rgb]) {
+        out.fill([0u8; 3]);
+        if self.scratch.len() != out.len() {
+            self.scratch.resize(out.len(), [0u8; 3]);
+        }
         for layer in &mut self.layers {
-            let frame = layer.effect.render(t, leds, layout);
+            layer.effect.render(t, layout, &mut self.scratch);
             let a = layer.opacity.clamp(0.0, 1.0);
-            for (i, (o, c)) in out.iter_mut().zip(frame).enumerate() {
+            for (i, (o, &c)) in out.iter_mut().zip(self.scratch.iter()).enumerate() {
                 if let Some(mask) = &layer.mask {
                     if !mask.get(i).copied().unwrap_or(false) {
                         continue;
@@ -708,7 +734,6 @@ impl Effect for LayerStack {
                 }
             }
         }
-        out
     }
 }
 
@@ -738,17 +763,17 @@ mod tests {
     fn static_fills_frame() {
         let layout = Layout::default();
         let mut e = Static([10, 20, 30]);
-        assert_eq!(e.render(0.0, 3, &layout), vec![[10, 20, 30]; 3]);
+        assert_eq!(render_vec(&mut e, 0.0, 3, &layout), vec![[10, 20, 30]; 3]);
     }
 
     #[test]
     fn rainbow_varies_across_leds_and_time() {
         let layout = Layout::default();
         let mut e = Rainbow { speed: 0.5 };
-        let frame = e.render(0.0, 8, &layout);
+        let frame = render_vec(&mut e, 0.0, 8, &layout);
         assert_eq!(frame.len(), 8);
         assert_ne!(frame[0], frame[4]);
-        let later = e.render(1.0, 8, &layout);
+        let later = render_vec(&mut e, 1.0, 8, &layout);
         assert_ne!(frame[0], later[0]);
     }
 
@@ -768,7 +793,7 @@ mod tests {
             speed: 1.0,
         };
         let frames: Vec<_> = (0..4)
-            .map(|i| e.render(i as f32 * 0.25, 2, &layout))
+            .map(|i| render_vec(&mut e, i as f32 * 0.25, 2, &layout))
             .collect();
         assert!(frames.iter().all(|f| f.len() == 2 && f[0] == f[1]));
         assert!(frames[0] != frames[1]);
@@ -785,7 +810,7 @@ mod tests {
             from: [0, 0, 0],
             to: [255, 128, 64],
         };
-        let f = e.render(0.0, 3, &layout);
+        let f = render_vec(&mut e, 0.0, 3, &layout);
         assert_eq!(f[0], [0, 0, 0]);
         assert_eq!(f[2], [255, 128, 64]);
     }
@@ -799,7 +824,7 @@ mod tests {
             from: [0, 0, 0],
             to: [255, 0, 0],
         };
-        let f = e.render(0.0, 2, &layout);
+        let f = render_vec(&mut e, 0.0, 2, &layout);
         assert_eq!(f[0], [255, 0, 0]);
         assert_eq!(f[1], [0, 0, 0]);
     }
@@ -812,7 +837,7 @@ mod tests {
             speed: 1.0,
             waves: 1.0,
         };
-        let f = e.render(0.0, 16, &layout);
+        let f = render_vec(&mut e, 0.0, 16, &layout);
         assert!(f.iter().any(|c| *c != f[0]));
     }
 
@@ -823,8 +848,8 @@ mod tests {
             color: [255, 255, 255],
             speed: 1.0,
         };
-        let start = e.render(0.0, 2, &layout)[0];
-        let later = e.render(0.4, 2, &layout)[0];
+        let start = render_vec(&mut e, 0.0, 2, &layout)[0];
+        let later = render_vec(&mut e, 0.4, 2, &layout)[0];
         assert!(start[0] > later[0]);
         assert_eq!(start, [255, 255, 255]);
     }
@@ -836,10 +861,10 @@ mod tests {
             color: [255, 255, 255],
             speed: 1.0,
         };
-        let f = e.render(0.0, 20, &layout);
+        let f = render_vec(&mut e, 0.0, 20, &layout);
         assert_eq!(f[0][0], 255);
         assert!(f[10][0] < 20);
-        let later = e.render(0.1, 20, &layout);
+        let later = render_vec(&mut e, 0.1, 20, &layout);
         assert_ne!(f, later);
     }
 
@@ -851,20 +876,20 @@ mod tests {
             to: [0, 0, 255],
             speed: 1.0,
         };
-        let f = e.render(0.0, 24, &layout);
+        let f = render_vec(&mut e, 0.0, 24, &layout);
         assert!(f.iter().any(|c| c[0] > 100));
         assert!(f.iter().any(|c| c[2] > 10));
         assert!(f.contains(&[0, 0, 0]));
-        assert_ne!(f, e.render(0.2, 24, &layout));
+        assert_ne!(f, render_vec(&mut e, 0.2, 24, &layout));
     }
 
     #[test]
     fn raindrops_are_bounded_and_animate() {
         let layout = Layout::default();
         let mut e = Raindrops::new([0, 180, 240], 1.0);
-        let f0 = e.render(0.0, 40, &layout);
+        let f0 = render_vec(&mut e, 0.0, 40, &layout);
         assert!(f0.iter().any(|c| c[2] > 0));
-        let f1 = e.render(0.6, 40, &layout);
+        let f1 = render_vec(&mut e, 0.6, 40, &layout);
         assert_ne!(f0, f1);
         assert!(f1.iter().all(|c| c[2] <= 240));
     }
@@ -874,9 +899,9 @@ mod tests {
         let layout = Layout::default();
         let state = Arc::new(ReactiveState::new());
         let mut e = KeyReactive::new([10, 10, 10], [200, 200, 200], 2.0, state.clone(), None);
-        assert_eq!(e.render(0.0, 2, &layout)[0], [10, 10, 10]);
+        assert_eq!(render_vec(&mut e, 0.0, 2, &layout)[0], [10, 10, 10]);
         state.note_key();
-        let lit = e.render(0.0, 2, &layout)[0];
+        let lit = render_vec(&mut e, 0.0, 2, &layout)[0];
         assert!(lit[0] > 150, "flash should be bright right after a key");
     }
 
@@ -887,7 +912,7 @@ mod tests {
         let state = Arc::new(ReactiveState::new());
         state.note_key_code(17); // KEY_W -> LED 26
         let mut e = KeyReactive::new([0, 0, 0], [255, 0, 0], 2.0, state, Some(km));
-        let frame = e.render(0.0, km.leds, &layout);
+        let frame = render_vec(&mut e, 0.0, km.leds, &layout);
         assert!(frame[26][0] > 180, "W LED should flash brightly");
         assert_eq!(frame[88], [0, 0, 0], "distant numpad enter stays dark");
     }
@@ -903,78 +928,73 @@ mod tests {
     #[test]
     fn layer_stack_composites_and_masks() {
         let layout = Layout::default();
-        let mut full = LayerStack {
-            layers: vec![
-                Layer {
-                    effect: Box::new(Static([255, 0, 0])),
-                    opacity: 1.0,
-                    blend: BlendMode::Normal,
-                    mask: None,
-                },
-                Layer {
-                    effect: Box::new(Static([0, 0, 255])),
-                    opacity: 1.0,
-                    blend: BlendMode::Normal,
-                    mask: None,
-                },
-            ],
-        };
-        assert_eq!(full.render(0.0, 1, &layout), vec![[0, 0, 255]]);
+        let mut full = LayerStack::new(vec![
+            Layer {
+                effect: Box::new(Static([255, 0, 0])),
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+                mask: None,
+            },
+            Layer {
+                effect: Box::new(Static([0, 0, 255])),
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+                mask: None,
+            },
+        ]);
+        assert_eq!(render_vec(&mut full, 0.0, 1, &layout), vec![[0, 0, 255]]);
 
-        let mut transparent = LayerStack {
-            layers: vec![
-                Layer {
-                    effect: Box::new(Static([255, 0, 0])),
-                    opacity: 1.0,
-                    blend: BlendMode::Normal,
-                    mask: None,
-                },
-                Layer {
-                    effect: Box::new(Static([0, 0, 255])),
-                    opacity: 0.0,
-                    blend: BlendMode::Normal,
-                    mask: None,
-                },
-            ],
-        };
-        assert_eq!(transparent.render(0.0, 1, &layout), vec![[255, 0, 0]]);
-
-        let mut half = LayerStack {
-            layers: vec![
-                Layer {
-                    effect: Box::new(Static([0, 0, 0])),
-                    opacity: 1.0,
-                    blend: BlendMode::Normal,
-                    mask: None,
-                },
-                Layer {
-                    effect: Box::new(Static([100, 100, 100])),
-                    opacity: 0.5,
-                    blend: BlendMode::Normal,
-                    mask: None,
-                },
-            ],
-        };
-        assert_eq!(half.render(0.0, 1, &layout), vec![[50, 50, 50]]);
-
-        let mut masked = LayerStack {
-            layers: vec![
-                Layer {
-                    effect: Box::new(Static([255, 0, 0])),
-                    opacity: 1.0,
-                    blend: BlendMode::Normal,
-                    mask: None,
-                },
-                Layer {
-                    effect: Box::new(Static([0, 255, 0])),
-                    opacity: 1.0,
-                    blend: BlendMode::Normal,
-                    mask: Some(vec![false, true, false]),
-                },
-            ],
-        };
+        let mut transparent = LayerStack::new(vec![
+            Layer {
+                effect: Box::new(Static([255, 0, 0])),
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+                mask: None,
+            },
+            Layer {
+                effect: Box::new(Static([0, 0, 255])),
+                opacity: 0.0,
+                blend: BlendMode::Normal,
+                mask: None,
+            },
+        ]);
         assert_eq!(
-            masked.render(0.0, 3, &layout),
+            render_vec(&mut transparent, 0.0, 1, &layout),
+            vec![[255, 0, 0]]
+        );
+
+        let mut half = LayerStack::new(vec![
+            Layer {
+                effect: Box::new(Static([0, 0, 0])),
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+                mask: None,
+            },
+            Layer {
+                effect: Box::new(Static([100, 100, 100])),
+                opacity: 0.5,
+                blend: BlendMode::Normal,
+                mask: None,
+            },
+        ]);
+        assert_eq!(render_vec(&mut half, 0.0, 1, &layout), vec![[50, 50, 50]]);
+
+        let mut masked = LayerStack::new(vec![
+            Layer {
+                effect: Box::new(Static([255, 0, 0])),
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+                mask: None,
+            },
+            Layer {
+                effect: Box::new(Static([0, 255, 0])),
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+                mask: Some(vec![false, true, false]),
+            },
+        ]);
+        assert_eq!(
+            render_vec(&mut masked, 0.0, 3, &layout),
             vec![[255, 0, 0], [0, 255, 0], [255, 0, 0]]
         );
     }
@@ -994,7 +1014,7 @@ mod tests {
         let state = Arc::new(ReactiveState::new());
         state.note_key_code(17); // KEY_W
         let mut fx = Ripple::new([0, 0, 0], [255, 255, 255], 1.5, state, Some(km));
-        let frame = fx.render(0.0, km.leds, &layout);
+        let frame = render_vec(&mut fx, 0.0, km.leds, &layout);
         assert!(frame[26][0] > 100, "origin key should light immediately");
         assert_eq!(frame[88], [0, 0, 0], "distant numenter stays dark initially");
     }
@@ -1007,7 +1027,7 @@ mod tests {
         let mut bands = [0.0f32; BANDS];
         bands[0] = 0.9;
         let mut fx = AudioVis::new([0, 255, 0], [255, 0, 0], Arc::new(AudioSpectrum::fixed(bands)));
-        let frame = fx.render(0.0, 2, &layout);
+        let frame = render_vec(&mut fx, 0.0, 2, &layout);
         assert!(frame[0][1] > 180, "low band LED should be lit");
         assert_eq!(frame[1], [0, 0, 0], "quiet high band stays dark");
     }
@@ -1022,6 +1042,9 @@ mod tests {
         let last = grid.len() - 1;
         grid[last] = [0, 0, 255];
         let mut fx = ScreenAmbilight::new(Arc::new(ScreenSampler::fixed(grid)));
-        assert_eq!(fx.render(0.0, 2, &layout), vec![[255, 0, 0], [0, 0, 255]]);
+        assert_eq!(
+            render_vec(&mut fx, 0.0, 2, &layout),
+            vec![[255, 0, 0], [0, 0, 255]]
+        );
     }
 }

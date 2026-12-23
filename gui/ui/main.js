@@ -1,4 +1,6 @@
-/* ckb GUI — talks to the daemon through Tauri commands (D-Bus proxy). */
+/* ckb-rust GUI — talks to the daemon through Tauri commands (D-Bus proxy). */
+
+import { renderKeymapGrid } from "./keymap.js";
 
 const tauriInvoke = window.__TAURI__?.core?.invoke?.bind(window.__TAURI__.core);
 const invoke = tauriInvoke || (async (cmd) => {
@@ -315,31 +317,13 @@ function buildKeyboard() {
   keyById = new Map();
 
   if (state.keymap && Array.isArray(state.keymap.keys) && state.keymap.keys.length) {
-    const km = state.keymap;
-    const width = Math.max(1, km.width);
-    const height = Math.max(1, km.height);
-    kb.classList.add("keymap-canvas");
-    kb.style.aspectRatio = `${width} / ${height}`;
-    km.keys.forEach((k, i) => {
-      const key = document.createElement("div");
-      const zoneClass = k.zone ? ` zone-${k.zone}` : "";
-      key.className = `key key-abs${zoneClass}`;
-      key.style.left = `${(k.x / width) * 100}%`;
-      key.style.top = `${(k.y / height) * 100}%`;
-      key.style.width = `${(k.w / width) * 100}%`;
-      key.style.height = `${(k.h / height) * 100}%`;
-      key.dataset.keyId = k.id;
-      key.dataset.zone = k.zone || "";
-      key.dataset.x = String((k.x + k.w * 0.5) / width);
-      key.dataset.y = String((k.y + k.h * 0.5) / height);
-      key.dataset.index = String(i);
-      key.title = k.label ? `${k.label} (${k.id})` : k.id;
-      if (k.label) key.textContent = k.label;
-      if (state.selectedKeys.has(k.id)) key.classList.add("selected");
-      keyEls.push(key);
-      keyById.set(k.id, key);
-      kb.appendChild(key);
+    const rendered = renderKeymapGrid(kb, state.keymap, {
+      dataAttr: "keyId",
+      includeCoords: true,
+      extraClasses: (k) => (state.selectedKeys.has(k.id) ? " selected" : ""),
     });
+    keyEls = rendered.keyEls;
+    keyById = rendered.keyById;
     return;
   }
 
@@ -749,27 +733,13 @@ function formatAction(action) {
 }
 
 function buildKeysKeyboard() {
-  const kb = $("keys-keyboard");
-  if (!kb || !state.keymap || !Array.isArray(state.keymap.keys)) return;
-  const km = state.keymap;
-  const width = Math.max(1, km.width);
-  const height = Math.max(1, km.height);
-  kb.innerHTML = "";
-  kb.style.aspectRatio = `${width} / ${height}`;
-  km.keys.forEach((k) => {
-    const key = document.createElement("div");
-    const zoneClass = k.zone ? ` zone-${k.zone}` : "";
-    const bound = state.bindings[k.id] ? " bound" : "";
-    const sel = k.id === state.selectedBindKey ? " selected" : "";
-    key.className = `key key-abs${zoneClass}${bound}${sel}`;
-    key.style.left = `${(k.x / width) * 100}%`;
-    key.style.top = `${(k.y / height) * 100}%`;
-    key.style.width = `${(k.w / width) * 100}%`;
-    key.style.height = `${(k.h / height) * 100}%`;
-    key.dataset.bindKey = k.id;
-    key.title = k.label ? `${k.label} (${k.id})` : k.id;
-    if (k.label) key.textContent = k.label;
-    kb.appendChild(key);
+  renderKeymapGrid($("keys-keyboard"), state.keymap, {
+    dataAttr: "bindKey",
+    extraClasses: (k) => {
+      const bound = state.bindings[k.id] ? " bound" : "";
+      const sel = k.id === state.selectedBindKey ? " selected" : "";
+      return `${bound}${sel}`;
+    },
   });
 }
 

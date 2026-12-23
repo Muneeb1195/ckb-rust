@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate crates/devices/devices_generated.toml from a ckb-next checkout.
 
-Device support in ckb-parity is data. This script ports the upstream device
+Device support in ckb-rust is data. This script ports the upstream device
 list (src/daemon/usb.c `models[]`) plus protocol and LED-count knowledge from
 ckb-next into the generated table. Hand-curated entries in devices.toml
 override generated ones by (vid, pid).

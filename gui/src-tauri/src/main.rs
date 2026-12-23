@@ -1,6 +1,6 @@
-//! ckb GUI: an on-demand Tauri frontend for the ckb daemon.
+//! ckb-rust GUI: an on-demand Tauri frontend for the ckb-rust daemon.
 //!
-//! It talks to `org.ckb.Daemon` over D-Bus, exactly like the CLI. The window
+//! It talks to `org.ckb.Rust.Daemon` over D-Bus, exactly like the CLI. The window
 //! only exists while the user has it open.
 
 use serde::Serialize;
@@ -9,9 +9,9 @@ use tauri::Emitter;
 use zbus::proxy;
 
 #[proxy(
-    interface = "org.ckb.Daemon1",
-    default_service = "org.ckb.Daemon",
-    default_path = "/org/ckb/Daemon"
+    interface = "org.ckb.Rust.Daemon1",
+    default_service = "org.ckb.Rust.Daemon",
+    default_path = "/org/ckb/Rust/Daemon"
 )]
 trait Daemon {
     async fn list_devices(&self) -> zbus::Result<Vec<(String, String, String, String)>>;
@@ -428,9 +428,9 @@ fn spawn_state_listener(app: tauri::AppHandle) {
         };
         let Ok(proxy) = zbus::Proxy::new(
             &conn,
-            "org.ckb.Daemon",
-            "/org/ckb/Daemon",
-            "org.ckb.Daemon1",
+            "org.ckb.Rust.Daemon",
+            "/org/ckb/Rust/Daemon",
+            "org.ckb.Rust.Daemon1",
         )
         .await
         else {

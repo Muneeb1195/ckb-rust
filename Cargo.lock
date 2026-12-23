@@ -187,15 +187,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "ckb-cli"
+name = "ckb-devices"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "ckb-rust-cli"
+version = "0.1.0"
+dependencies = [
+ "ckb-devices",
  "tokio",
  "zbus",
 ]
 
 [[package]]
-name = "ckb-daemon"
+name = "ckb-rust-daemon"
 version = "0.1.0"
 dependencies = [
  "ckb-devices",
@@ -205,14 +214,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "zbus",
-]
-
-[[package]]
-name = "ckb-devices"
-version = "0.1.0"
-dependencies = [
- "serde",
- "toml",
 ]
 
 [[package]]

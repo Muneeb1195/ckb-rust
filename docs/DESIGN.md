@@ -1,4 +1,4 @@
-# ckb-parity - design
+# ckb-rust - design
 
 ## 1. Goals
 
@@ -23,13 +23,13 @@
 ## 3. Architecture
 
 ```
-ckb-daemon (systemd user service, udev-tagged hidraw access)
+ckb-rust-daemon (systemd user service, udev-tagged hidraw access)
   ├─ device layer      tables (devices crate) + protocol modules
   ├─ effect engine     layer stack, reactive sources, plugin API
   ├─ macro engine      evdev input + uinput output
-  └─ D-Bus API         org.ckb.Daemon
-ckb (CLI)              talks to the daemon over D-Bus
-ckb-gui (Tauri)        launches on demand, exits when closed
+  └─ D-Bus API         org.ckb.Rust.Daemon
+ckb-rust (CLI)         talks to the daemon over D-Bus
+ckb-rust-gui (Tauri)   launches on demand, exits when closed
 ```
 
 - The daemon never links a GUI toolkit.
@@ -86,15 +86,15 @@ number and pairing slot.
 ## 7. D-Bus API (sketch)
 
 ```
-org.ckb.Daemon
-  /org/ckb/Daemon
+org.ckb.Rust.Daemon
+  /org/ckb/Rust/Daemon
     ListDevices() -> a(...)
     GetDevice(serial) -> (...)
     SetLighting(serial, a(ay))
     SetProfile(serial, s)
     SaveProfile(serial, u8 slot)
     GetCapabilities(serial) -> as
-  /org/ckb/Daemon/Devices/<serial>
+  /org/ckb/Rust/Daemon/Devices/<serial>
     properties: name, firmware, battery, polling_rate
     signals: DeviceChanged, BatteryChanged
 ```

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=ckb
+Name=ckb-rust
 GenericName=Corsair Device Control
 Comment=Configure Corsair keyboards and mice
-Exec=ckb-gui
+Exec=ckb-rust-gui
 Icon=input-keyboard
 Terminal=false
 Categories=Settings;HardwareSettings;Utility;

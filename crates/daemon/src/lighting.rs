@@ -81,7 +81,7 @@ pub fn run<T: Transport>(dev: &mut BragiDevice<T>, hold: Duration) -> Result<(),
     result
 }
 
-/// Entry point for `ckb-daemon --lighting-test [seconds]`.
+/// Entry point for `ckb-rust-daemon --lighting-test [seconds]`.
 pub fn run_real(hold: Duration) -> Result<(), Box<dyn std::error::Error>> {
     let entry = find(VID, PID).ok_or("K100 not in device table")?;
     let transport = UsbTransport::open(entry.vid, entry.pid)?;

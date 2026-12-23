@@ -30,13 +30,9 @@ impl ProfileStore {
         Self { path: path.into() }
     }
 
-    /// Standard location: `$XDG_CONFIG_HOME/ckb-parity/profiles.json`.
+    /// Standard location: `$XDG_CONFIG_HOME/ckb-rust/profiles.json`.
     pub fn user_default() -> Self {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .unwrap_or_else(|| PathBuf::from(".config"));
-        Self::new(base.join("ckb-parity").join("profiles.json"))
+        Self::new(crate::config::config_dir().join("profiles.json"))
     }
 
     pub fn path(&self) -> &Path {
@@ -58,15 +54,7 @@ impl ProfileStore {
     }
 
     fn save_all(&self, profiles: &[Profile]) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("cannot create config dir: {e}"))?;
-        }
-        let text = serde_json::to_string_pretty(profiles)
-            .map_err(|e| format!("cannot encode profiles: {e}"))?;
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, text).map_err(|e| format!("cannot write profiles: {e}"))?;
-        fs::rename(&tmp, &self.path).map_err(|e| format!("cannot replace profiles: {e}"))?;
-        Ok(())
+        crate::config::write_json_atomic(&self.path, &profiles)
     }
 
     /// Validate and add or replace a profile with the same name.

@@ -1,4 +1,4 @@
-# ckb-parity
+# ckb-rust
 
 **Goal:** a Linux driver for the full ckb-next device list with iCUE-grade
 device features, a lean always-on daemon and an on-demand modern GUI.
@@ -18,7 +18,7 @@ lighting effects controlled over D-Bus. See [docs/DESIGN.md](docs/DESIGN.md).
 crates/
   devices/   # device tables, protocol codecs (bragi, nxp, legacy)
   daemon/    # always-on driver: USB IO, effect engine, D-Bus API
-  cli/       # 'ckb' command line
+  cli/       # 'ckb-rust' command line
 gui/         # Tauri app (on demand) + static UI
 tools/       # port_devices.py: regenerate tables from a ckb-next checkout
 packaging/   # udev rules, systemd user unit
@@ -39,21 +39,21 @@ cd gui/src-tauri && cargo build
 
 ## Usage
 
-The daemon serves `org.ckb.Daemon1` on the session bus (a user unit is
+The daemon serves `org.ckb.Rust.Daemon1` on the session bus (a user unit is
 provided in `packaging/systemd`):
 
 ```sh
-ckb-daemon --engine &     # take the device and run the effect engine
-ckb list                  # attached devices
-ckb effect rainbow        # off | rainbow | static:#rrggbb | breathing:#rrggbb | wave:#rrggbb | gradient:#a-#b
-ckb effect 'rainbow@60,breathing:#ff0000@40'   # composited layers
-ckb brightness 3
-ckb effect off
+ckb-rust-daemon --engine &     # take the device and run the effect engine
+ckb-rust list                  # attached devices
+ckb-rust effect rainbow        # off | rainbow | static:#rrggbb | breathing:#rrggbb | wave:#rrggbb | gradient:#a-#b
+ckb-rust effect 'rainbow@60,breathing:#ff0000@40'   # composited layers
+ckb-rust brightness 3
+ckb-rust effect off
 ```
 
-`ckb-daemon --probe` reads the device identity without starting the service;
-`ckb-daemon --lighting-test 8` applies a rainbow for 8 seconds and restores;
-`ckb-daemon --hardware` returns the keyboard to its hardware lighting mode
+`ckb-rust-daemon --probe` reads the device identity without starting the service;
+`ckb-rust-daemon --lighting-test 8` applies a rainbow for 8 seconds and restores;
+`ckb-rust-daemon --hardware` returns the keyboard to its hardware lighting mode
 (for example after the daemon was killed while an effect was running).
 
 **K100 firmware note:** in software lighting mode the K100 sends key-state
@@ -67,6 +67,6 @@ all of the keyboard's interrupt-IN endpoints. Any future transport or device
 backend must keep this requirement in mind.
 
 Device access needs the udev rule in `packaging/udev` (installed as
-`/etc/udev/rules.d/70-ckb-parity.rules`).
+`/etc/udev/rules.d/70-ckb-rust.rules`).
 
 [ckb-next]: https://github.com/ckb-next/ckb-next

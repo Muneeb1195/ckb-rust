@@ -1,13 +1,14 @@
-//! ckb - command line client for the ckb daemon.
+//! ckb-rust - command line client for the ckb-rust daemon.
 //!
-//! Talks to `org.ckb.Daemon` over D-Bus; no device access from this process.
+//! Talks to `org.ckb.Rust.Daemon` over D-Bus; no device access from this process.
 
+use ckb_devices::protocol::bragi::poll_hz;
 use zbus::proxy;
 
 #[proxy(
-    interface = "org.ckb.Daemon1",
-    default_service = "org.ckb.Daemon",
-    default_path = "/org/ckb/Daemon"
+    interface = "org.ckb.Rust.Daemon1",
+    default_service = "org.ckb.Rust.Daemon",
+    default_path = "/org/ckb/Rust/Daemon"
 )]
 trait Daemon {
     async fn list_devices(&self) -> zbus::Result<Vec<(String, String, String, String)>>;
@@ -37,15 +38,9 @@ trait Daemon {
     async fn import_ckb_profile(&self, name: &str, contents: &str) -> zbus::Result<String>;
 }
 
-const POLL_RATES: [u32; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
-
-fn poll_hz(index: u8) -> Option<u32> {
-    POLL_RATES.get(usize::from(index).checked_sub(1)?).copied()
-}
-
 fn usage() {
     println!(
-        "usage: ckb <command>
+        "usage: ckb-rust <command>
 
 commands:
   list                         list attached supported devices (default)
@@ -103,7 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         "count" => println!("{}", connect().await?.device_count().await?),
         "use" => {
-            let id = args.get(1).ok_or("usage: ckb use <vid:pid>")?;
+            let id = args.get(1).ok_or("usage: ckb-rust use <vid:pid>")?;
             println!("{}", connect().await?.set_active_device(id).await?);
         }
         "effect" => {
@@ -120,13 +115,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(pct_str) = raw.strip_suffix('%') {
                         let pct: u8 = pct_str
                             .parse()
-                            .map_err(|_| "usage: ckb brightness <0-3|0%-100%>")?;
+                            .map_err(|_| "usage: ckb-rust brightness <0-3|0%-100%>")?;
                         proxy.set_brightness_percent(pct).await?;
                         println!("{pct}%");
                     } else {
                         let level: u8 = raw
                             .parse()
-                            .map_err(|_| "usage: ckb brightness <0-3|0%-100%>")?;
+                            .map_err(|_| "usage: ckb-rust brightness <0-3|0%-100%>")?;
                         proxy.set_brightness(level).await?;
                         println!("{level}");
                     }
@@ -148,8 +143,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", connect().await?.get_bindings().await?);
         }
         "bind" => {
-            let key = args.get(1).ok_or("usage: ckb bind <key> <action>")?;
-            let action_str = args.get(2).ok_or("usage: ckb bind <key> <action>")?;
+            let key = args.get(1).ok_or("usage: ckb-rust bind <key> <action>")?;
+            let action_str = args.get(2).ok_or("usage: ckb-rust bind <key> <action>")?;
             let proxy = connect().await?;
             if action_str == "clear" || action_str == "default" {
                 proxy.clear_binding(key).await?;
@@ -212,7 +207,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => println!("{}", if proxy.get_win_lock().await? { "on" } else { "off" }),
                 _ => {
-                    eprintln!("usage: ckb winlock [on|off]");
+                    eprintln!("usage: ckb-rust winlock [on|off]");
                     std::process::exit(2);
                 }
             }
@@ -229,7 +224,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let proxy = connect().await?;
             match args.get(1) {
                 Some(hz) => {
-                    let hz: u32 = hz.parse().map_err(|_| "usage: ckb pollrate <hz>")?;
+                    let hz: u32 = hz.parse().map_err(|_| "usage: ckb-rust pollrate <hz>")?;
                     proxy.set_poll_rate(hz).await?;
                     println!("{hz} Hz");
                 }

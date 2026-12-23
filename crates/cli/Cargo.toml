@@ -1,14 +1,15 @@
 [package]
-name = "ckb-cli"
+name = "ckb-rust-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Command line client for the ckb daemon"
+description = "Command line client for the ckb-rust daemon"
 
 [[bin]]
-name = "ckb"
+name = "ckb-rust"
 path = "src/main.rs"
 
 [dependencies]
+ckb-devices = { path = "../devices" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 zbus = { version = "5" }

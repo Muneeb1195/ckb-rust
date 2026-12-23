@@ -3,7 +3,7 @@
 //!
 //! Runs directly on the daemon's existing `zbus` session connection so no GUI
 //! toolkit or WebKitGTK process stays resident when the window is closed.
-//! Left-click opens `ckb-gui`; right-click provides quick actions for profiles,
+//! Left-click opens `ckb-rust-gui`; right-click provides quick actions for profiles,
 //! brightness, hardware mode, and quitting the daemon.
 
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ use crate::profiles::ProfileStore;
 
 const SNI_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
-const BUS_NAME: &str = "org.ckb.Daemon";
+const BUS_NAME: &str = "org.ckb.Rust.Daemon";
 const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
@@ -288,21 +288,21 @@ fn menu_item_value(item: MenuItem) -> OwnedValue {
     OwnedValue::try_from(Value::from(item)).expect("MenuItem converts to OwnedValue")
 }
 
-/// Resolve and spawn `ckb-gui` detached from the daemon.
+/// Resolve and spawn `ckb-rust-gui` detached from the daemon.
 pub fn launch_gui() {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("ckb-gui"));
+            candidates.push(dir.join("ckb-rust-gui"));
         }
     }
     if let Some(home) = std::env::var_os("HOME") {
-        candidates.push(PathBuf::from(home).join(".local/bin/ckb-gui"));
+        candidates.push(PathBuf::from(home).join(".local/bin/ckb-rust-gui"));
     }
     let bin = candidates
         .into_iter()
         .find(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("ckb-gui"));
+        .unwrap_or_else(|| PathBuf::from("ckb-rust-gui"));
 
     match Command::new(&bin)
         .stdin(Stdio::null())
@@ -329,12 +329,12 @@ impl StatusNotifierItem {
 
     #[zbus(property)]
     fn id(&self) -> &'static str {
-        "ckb-parity"
+        "ckb-rust"
     }
 
     #[zbus(property)]
     fn title(&self) -> &'static str {
-        "ckb"
+        "ckb-rust"
     }
 
     #[zbus(property)]
@@ -587,11 +587,7 @@ pub async fn register(
         let Ok(mut stream) = dbus.receive_name_owner_changed().await else {
             return;
         };
-        while let Some(signal) = std::future::poll_fn(|cx| {
-            zbus::export::futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
-        })
-        .await
-        {
+        while let Some(signal) = crate::config::next_stream_item(&mut stream).await {
             let Ok(args) = signal.args() else {
                 continue;
             };

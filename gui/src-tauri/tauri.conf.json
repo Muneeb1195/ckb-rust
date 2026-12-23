@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ckb",
+  "productName": "ckb-rust",
   "version": "0.1.0",
-  "identifier": "org.ckb.parity.gui",
+  "identifier": "org.ckb.rust.gui",
   "build": {
     "frontendDist": "../ui"
   },
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "ckb",
+        "title": "ckb-rust",
         "width": 920,
         "height": 660,
         "minWidth": 720,

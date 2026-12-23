@@ -4,7 +4,7 @@
 //! `crates/devices/keymaps/<name>.toml`. Keymaps drive 2D spatial effects,
 //! per-key reactive lighting, scoped layer masks, and the GUI keyboard canvas.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,10 @@ pub struct KeyDef {
     pub evdev: Option<u16>,
 }
 
+fn default_evdev_table() -> [Option<u16>; 256] {
+    [None; 256]
+}
+
 /// Complete physical layout and LED map for a device family.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Keymap {
@@ -39,6 +43,10 @@ pub struct Keymap {
     pub height: f32,
     pub leds: usize,
     pub keys: Vec<KeyDef>,
+    #[serde(skip, default = "default_evdev_table")]
+    evdev_to_led: [Option<u16>; 256],
+    #[serde(skip)]
+    id_to_led: HashMap<String, usize>,
 }
 
 const K100_TOML: &str = include_str!("../keymaps/k100.toml");
@@ -60,23 +68,50 @@ fn derive_keymap(name: &str, leds: usize, keep: impl Fn(&KeyDef) -> bool) -> Key
         max_x = max_x.max(k.x + k.w);
         max_y = max_y.max(k.y + k.h);
     }
-    Keymap {
+    let mut km = Keymap {
         name: name.to_string(),
         width: max_x.max(1.0),
         height: max_y.max(1.0),
         leds,
         keys,
-    }
+        evdev_to_led: default_evdev_table(),
+        id_to_led: HashMap::new(),
+    };
+    km.build_index();
+    km
 }
 
 impl Keymap {
+    /// Populate O(1) lookup tables for key IDs and Linux evdev codes.
+    pub fn build_index(&mut self) {
+        self.evdev_to_led = default_evdev_table();
+        self.id_to_led.clear();
+        self.id_to_led.reserve(self.keys.len());
+        for key in &self.keys {
+            let led = usize::from(key.led);
+            if led >= self.leds {
+                continue;
+            }
+            self.id_to_led.entry(key.id.to_ascii_lowercase()).or_insert(led);
+            if let Some(code) = key.evdev {
+                let idx = usize::from(code);
+                if idx < self.evdev_to_led.len() && self.evdev_to_led[idx].is_none() {
+                    self.evdev_to_led[idx] = Some(key.led);
+                }
+            }
+        }
+    }
+
     /// Look up a compiled-in keymap by name.
     pub fn by_name(name: &str) -> Option<&'static Keymap> {
         match name {
             "k100" => {
                 static K100: OnceLock<Keymap> = OnceLock::new();
                 Some(K100.get_or_init(|| {
-                    toml::from_str(K100_TOML).expect("k100.toml is a valid keymap")
+                    let mut km: Keymap =
+                        toml::from_str(K100_TOML).expect("k100.toml is a valid keymap");
+                    km.build_index();
+                    km
                 }))
             }
             "k70_pro" => {
@@ -125,6 +160,15 @@ impl Keymap {
 
     /// Case-insensitive lookup of LED index by canonical key ID.
     pub fn led_for_key(&self, id: &str) -> Option<usize> {
+        if !self.id_to_led.is_empty() {
+            if let Some(&led) = self.id_to_led.get(id) {
+                return Some(led);
+            }
+            if id.bytes().any(|b| b.is_ascii_uppercase()) {
+                return self.id_to_led.get(&id.to_ascii_lowercase()).copied();
+            }
+            return None;
+        }
         self.keys
             .iter()
             .find(|k| k.id.eq_ignore_ascii_case(id))
@@ -134,6 +178,12 @@ impl Keymap {
 
     /// Lookup of LED index by Linux evdev `KEY_*` code.
     pub fn led_for_evdev(&self, code: u16) -> Option<usize> {
+        if !self.id_to_led.is_empty() {
+            let idx = usize::from(code);
+            if idx < self.evdev_to_led.len() {
+                return self.evdev_to_led[idx].map(usize::from);
+            }
+        }
         self.keys
             .iter()
             .find(|k| k.evdev == Some(code))
@@ -230,6 +280,24 @@ mod tests {
         let (wx, _) = pos[26].expect("W has position");
         let (ex, _) = pos[88].expect("numenter has position");
         assert!(wx < ex, "W must sit left of numpad enter");
+    }
+
+    #[test]
+    fn indexed_lookup_matches_linear_scan() {
+        let km = Keymap::by_name("k100").unwrap();
+        assert!(!km.id_to_led.is_empty());
+        for k in &km.keys {
+            assert_eq!(km.led_for_key(&k.id), Some(usize::from(k.led)));
+            assert_eq!(
+                km.led_for_key(&k.id.to_ascii_uppercase()),
+                Some(usize::from(k.led))
+            );
+            if let Some(code) = k.evdev {
+                assert_eq!(km.led_for_evdev(code), Some(usize::from(k.led)));
+            }
+        }
+        assert_eq!(km.led_for_key("does-not-exist"), None);
+        assert_eq!(km.led_for_evdev(255), None);
     }
 
     #[test]

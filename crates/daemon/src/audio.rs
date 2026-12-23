@@ -21,12 +21,64 @@ const BAND_FREQS: [f32; BANDS] = [
     3340.0, 4550.0, 6200.0,
 ];
 
+/// Precomputed Hann window and Goertzel coefficients for zero-allocation DSP.
+struct GoertzelBank {
+    hann: [f32; FRAME_SAMPLES],
+    coeffs: [f32; BANDS],
+    windowed: [f32; FRAME_SAMPLES],
+}
+
+impl GoertzelBank {
+    fn new(sample_rate: f32) -> Self {
+        let nf = FRAME_SAMPLES as f32;
+        let hann = std::array::from_fn(|i| {
+            0.5 * (1.0 - (std::f32::consts::TAU * i as f32 / (nf - 1.0)).cos())
+        });
+        let coeffs = std::array::from_fn(|b| {
+            let k = (BAND_FREQS[b] * nf / sample_rate).clamp(1.0, nf * 0.49);
+            let omega = std::f32::consts::TAU * k / nf;
+            2.0 * omega.cos()
+        });
+        Self {
+            hann,
+            coeffs,
+            windowed: [0.0; FRAME_SAMPLES],
+        }
+    }
+
+    fn process(&mut self, samples: &[f32; FRAME_SAMPLES]) -> [f32; BANDS] {
+        for i in 0..FRAME_SAMPLES {
+            self.windowed[i] = samples[i] * self.hann[i];
+        }
+        let inv_norm = 1.0 / (FRAME_SAMPLES as f32 * 0.25);
+        let mut out = [0.0f32; BANDS];
+        for (b, &coeff) in self.coeffs.iter().enumerate() {
+            let mut s_prev = 0.0f32;
+            let mut s_prev2 = 0.0f32;
+            for &x in &self.windowed {
+                let s = x + coeff * s_prev - s_prev2;
+                s_prev2 = s_prev;
+                s_prev = s;
+            }
+            let power = (s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2).max(0.0);
+            out[b] = power.sqrt() * inv_norm;
+        }
+        out
+    }
+}
+
 /// Compute normalized magnitude (`0.0..=1.0`) for each of [`BANDS`] frequencies.
 pub fn compute_bands(samples: &[f32], sample_rate: f32) -> [f32; BANDS] {
     let mut out = [0.0f32; BANDS];
     let n = samples.len();
     if n < 8 || sample_rate <= 0.0 {
         return out;
+    }
+    if n == FRAME_SAMPLES {
+        let mut bank = GoertzelBank::new(sample_rate);
+        let mut fixed = [0.0f32; FRAME_SAMPLES];
+        fixed.copy_from_slice(samples);
+        return bank.process(&fixed);
     }
     let nf = n as f32;
     let windowed: Vec<f32> = samples
@@ -119,8 +171,9 @@ impl AudioSpectrum {
         thread::spawn(move || {
             let mut smooth = [0.0f32; BANDS];
             let mut auto_gain = 0.25f32;
-            let mut raw = vec![0u8; FRAME_SAMPLES * 4];
-            let mut samples = vec![0.0f32; FRAME_SAMPLES];
+            let mut raw = [0u8; FRAME_SAMPLES * 4];
+            let mut samples = [0.0f32; FRAME_SAMPLES];
+            let mut bank = GoertzelBank::new(SAMPLE_RATE);
 
             while !stop_bg.load(Ordering::Relaxed) {
                 let Some(mut child) = spawn_capture() else {
@@ -143,7 +196,7 @@ impl AudioSpectrum {
                     for (i, chunk) in raw.as_chunks::<4>().0.iter().enumerate() {
                         samples[i] = f32::from_le_bytes(*chunk);
                     }
-                    let frame = compute_bands(&samples, SAMPLE_RATE);
+                    let frame = bank.process(&samples);
                     let peak = frame.iter().copied().fold(0.0f32, f32::max);
                     auto_gain = (auto_gain * 0.985).max(peak).max(0.08);
                     for i in 0..BANDS {

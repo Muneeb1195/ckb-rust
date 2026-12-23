@@ -1,16 +1,17 @@
 //! D-Bus service exposing attached devices, profiles and the effect engine.
 //!
-//! Interface `org.ckb.Daemon1` on `/org/ckb/Daemon`, owned as `org.ckb.Daemon`.
+//! Interface `org.ckb.Rust.Daemon1` on `/org/ckb/Rust/Daemon`, owned as `org.ckb.Rust.Daemon`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use ckb_devices::keymap::Keymap;
+use ckb_devices::protocol::bragi;
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
 
 use crate::engine::{EffectSpec, EngineHandle};
-use crate::input::{Action, BindingStore, InputRouter, WheelMode, WheelProfile};
+use crate::input::{Action, BindingStore, BindingsConfig, InputRouter, WheelMode, WheelProfile};
 use crate::profiles::ProfileStore;
 
 /// A device as seen over D-Bus.
@@ -35,20 +36,6 @@ impl From<&ckb_devices::DeviceEntry> for DeviceInfo {
                 .collect::<Vec<_>>()
                 .join(","),
         }
-    }
-}
-
-/// Map a user-facing polling rate in Hz onto the Bragi poll-rate index.
-fn poll_index(hz: u32) -> Option<u8> {
-    match hz {
-        125 => Some(1),
-        250 => Some(2),
-        500 => Some(3),
-        1000 => Some(4),
-        2000 => Some(5),
-        4000 => Some(6),
-        8000 => Some(7),
-        _ => None,
     }
 }
 
@@ -169,7 +156,7 @@ impl Manager {
             .get(&id)
             .or_else(|| self.engines.values().next())
             .ok_or_else(|| {
-                zbus::fdo::Error::Failed("engine not running (start ckb-daemon with --engine)".into())
+                zbus::fdo::Error::Failed("engine not running (start ckb-rust-daemon with --engine)".into())
             })
     }
 
@@ -180,15 +167,23 @@ impl Manager {
             .or_else(|| self.engines.values().next())
     }
 
+    /// Run an operation against the live `InputRouter` if running, or fall back
+    /// to the persistent `BindingStore`.
+    fn with_bindings<R>(
+        &self,
+        via_router: impl FnOnce(&InputRouter) -> Result<R, String>,
+        via_store: impl FnOnce(&BindingStore) -> Result<R, String>,
+    ) -> Result<R, zbus::fdo::Error> {
+        let res = match &self.router {
+            Some(router) => via_router(router),
+            None => via_store(&self.bindings),
+        };
+        res.map_err(zbus::fdo::Error::Failed)
+    }
+
     fn current_wheel_mode(&self) -> String {
-        match &self.router {
-            Some(r) => r.config().active_wheel,
-            None => self
-                .bindings
-                .load()
-                .map(|c| c.active_wheel)
-                .unwrap_or_else(|_| "volume".into()),
-        }
+        self.with_bindings(|r| Ok(r.config().active_wheel), |s| Ok(s.load()?.active_wheel))
+            .unwrap_or_else(|_| "volume".into())
     }
 
     fn current_win_lock(&self) -> bool {
@@ -224,7 +219,7 @@ async fn run_engine<R: Send + 'static>(
         .map_err(zbus::fdo::Error::Failed)
 }
 
-#[interface(name = "org.ckb.Daemon1")]
+#[interface(name = "org.ckb.Rust.Daemon1")]
 impl Manager {
     /// Attached supported devices, as (id, name, protocol, capabilities).
     async fn list_devices(&self) -> Vec<(String, String, String, String)> {
@@ -329,10 +324,7 @@ impl Manager {
 
     /// JSON-encoded key bindings and Control Wheel mode.
     async fn get_bindings(&self) -> Result<String, zbus::fdo::Error> {
-        let cfg = match &self.router {
-            Some(router) => router.config(),
-            None => self.bindings.load().map_err(zbus::fdo::Error::Failed)?,
-        };
+        let cfg: BindingsConfig = self.with_bindings(|r| Ok(r.config()), |s| s.load())?;
         serde_json::to_string(&cfg).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
     }
 
@@ -344,32 +336,18 @@ impl Manager {
     ) -> Result<(), zbus::fdo::Error> {
         let action: Action = serde_json::from_str(&action_json)
             .map_err(|e| zbus::fdo::Error::InvalidArgs(format!("invalid action JSON: {e}")))?;
-        match &self.router {
-            Some(router) => router
-                .set_binding(&key_id, action)
-                .map(|_| ())
-                .map_err(zbus::fdo::Error::Failed),
-            None => self
-                .bindings
-                .set_binding(&key_id, action)
-                .map(|_| ())
-                .map_err(zbus::fdo::Error::Failed),
-        }
+        self.with_bindings(
+            |r| r.set_binding(&key_id, action.clone()).map(|_| ()),
+            |s| s.set_binding(&key_id, action.clone()).map(|_| ()),
+        )
     }
 
     /// Remove a custom key binding.
     async fn clear_binding(&self, key_id: String) -> Result<(), zbus::fdo::Error> {
-        match &self.router {
-            Some(router) => router
-                .clear_binding(&key_id)
-                .map(|_| ())
-                .map_err(zbus::fdo::Error::Failed),
-            None => self
-                .bindings
-                .clear_binding(&key_id)
-                .map(|_| ())
-                .map_err(zbus::fdo::Error::Failed),
-        }
+        self.with_bindings(
+            |r| r.clear_binding(&key_id).map(|_| ()),
+            |s| s.clear_binding(&key_id).map(|_| ()),
+        )
     }
 
     /// Set the active Control Wheel profile by ID (built-in or custom).
@@ -379,27 +357,31 @@ impl Manager {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), zbus::fdo::Error> {
         let id = mode.trim().to_string();
-        match &self.router {
-            Some(router) => {
-                if router.set_active_wheel(&id).is_err() {
-                    let parsed = WheelMode::parse(&id).ok_or_else(|| {
-                        zbus::fdo::Error::InvalidArgs(format!("unknown wheel profile '{id}'"))
-                    })?;
-                    router
-                        .set_wheel_mode(parsed)
-                        .map_err(zbus::fdo::Error::Failed)?;
+        let fallback = WheelMode::parse(&id);
+        let ok = self.with_bindings(
+            |r| {
+                if r.set_active_wheel(&id).is_ok() {
+                    Ok(true)
+                } else if let Some(parsed) = fallback {
+                    r.set_wheel_mode(parsed).map(|_| true)
+                } else {
+                    Ok(false)
                 }
-            }
-            None => {
-                if self.bindings.set_active_wheel(&id).is_err() {
-                    let parsed = WheelMode::parse(&id).ok_or_else(|| {
-                        zbus::fdo::Error::InvalidArgs(format!("unknown wheel profile '{id}'"))
-                    })?;
-                    self.bindings
-                        .set_wheel_mode(parsed)
-                        .map_err(zbus::fdo::Error::Failed)?;
+            },
+            |s| {
+                if s.set_active_wheel(&id).is_ok() {
+                    Ok(true)
+                } else if let Some(parsed) = fallback {
+                    s.set_wheel_mode(parsed).map(|_| true)
+                } else {
+                    Ok(false)
                 }
-            }
+            },
+        )?;
+        if !ok {
+            return Err(zbus::fdo::Error::InvalidArgs(format!(
+                "unknown wheel profile '{id}'"
+            )));
         }
         self.emit_state(&emitter).await;
         Ok(())
@@ -414,17 +396,10 @@ impl Manager {
     ) -> Result<(), zbus::fdo::Error> {
         let profiles: Vec<WheelProfile> = serde_json::from_str(&profiles_json)
             .map_err(|e| zbus::fdo::Error::InvalidArgs(format!("invalid wheel profiles: {e}")))?;
-        match &self.router {
-            Some(router) => router
-                .save_wheel_profiles(profiles, &active_id)
-                .map(|_| ())
-                .map_err(zbus::fdo::Error::Failed)?,
-            None => self
-                .bindings
-                .save_wheel_profiles(profiles, &active_id)
-                .map(|_| ())
-                .map_err(zbus::fdo::Error::Failed)?,
-        }
+        self.with_bindings(
+            |r| r.save_wheel_profiles(profiles.clone(), &active_id).map(|_| ()),
+            |s| s.save_wheel_profiles(profiles.clone(), &active_id).map(|_| ()),
+        )?;
         self.emit_state(&emitter).await;
         Ok(())
     }
@@ -438,11 +413,14 @@ impl Manager {
 
     /// Set the polling rate in Hz (125, 250, 500, 1000, 2000, 4000 or 8000).
     async fn set_poll_rate(&self, hz: u32) -> Result<(), zbus::fdo::Error> {
-        let index = poll_index(hz).ok_or_else(|| {
-            zbus::fdo::Error::InvalidArgs(format!(
-                "unsupported polling rate {hz} Hz (use 125, 250, 500, 1000, 2000, 4000 or 8000)"
-            ))
-        })?;
+        let index = u16::try_from(hz)
+            .ok()
+            .and_then(bragi::poll_index)
+            .ok_or_else(|| {
+                zbus::fdo::Error::InvalidArgs(format!(
+                    "unsupported polling rate {hz} Hz (use 125, 250, 500, 1000, 2000, 4000 or 8000)"
+                ))
+            })?;
         let engine = self.engine()?.clone();
         run_engine(engine, move |e| e.set_poll_rate(index).map(|_| ())).await
     }
@@ -510,10 +488,7 @@ impl Manager {
         spec: String,
         brightness: u8,
     ) -> Result<String, zbus::fdo::Error> {
-        let cfg = match &self.router {
-            Some(router) => Some(router.config()),
-            None => self.bindings.load().ok(),
-        };
+        let cfg = self.with_bindings(|r| Ok(r.config()), |s| s.load()).ok();
         let profile = self
             .profiles
             .upsert_with_bindings(&name, &spec, brightness, cfg)
@@ -550,14 +525,10 @@ impl Manager {
         })
         .await?;
         if let Some(cfg) = profile.bindings {
-            match &self.router {
-                Some(router) => {
-                    let _ = router.apply_config(cfg);
-                }
-                None => {
-                    let _ = self.bindings.save(&cfg);
-                }
-            }
+            let _ = self.with_bindings(
+                |r| r.apply_config(cfg.clone()),
+                |s| s.save(&cfg),
+            );
         }
         self.emit_state(&emitter).await;
         Ok(out)
@@ -609,13 +580,13 @@ mod tests {
 
     #[test]
     fn poll_rate_mapping() {
-        assert_eq!(poll_index(125), Some(1));
-        assert_eq!(poll_index(250), Some(2));
-        assert_eq!(poll_index(500), Some(3));
-        assert_eq!(poll_index(1000), Some(4));
-        assert_eq!(poll_index(2000), Some(5));
-        assert_eq!(poll_index(4000), Some(6));
-        assert_eq!(poll_index(8000), Some(7));
-        assert_eq!(poll_index(333), None);
+        assert_eq!(bragi::poll_index(125), Some(1));
+        assert_eq!(bragi::poll_index(250), Some(2));
+        assert_eq!(bragi::poll_index(500), Some(3));
+        assert_eq!(bragi::poll_index(1000), Some(4));
+        assert_eq!(bragi::poll_index(2000), Some(5));
+        assert_eq!(bragi::poll_index(4000), Some(6));
+        assert_eq!(bragi::poll_index(8000), Some(7));
+        assert_eq!(bragi::poll_index(333), None);
     }
 }

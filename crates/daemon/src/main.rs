@@ -1,20 +1,20 @@
-//! ckb daemon: enumerate supported Corsair devices and expose them over D-Bus.
+//! ckb-rust daemon: enumerate supported Corsair devices and expose them over D-Bus.
 //!
 //! The daemon never links a GUI toolkit. Frontends talk to it through
-//! `org.ckb.Daemon1` on `/org/ckb/Daemon`.
+//! `org.ckb.Rust.Daemon1` on `/org/ckb/Rust/Daemon`.
 //!
-//! `ckb-daemon --probe` talks to the device directly (read-only) and prints
+//! `ckb-rust-daemon --probe` talks to the device directly (read-only) and prints
 //! its identity - useful for bring-up without the D-Bus service.
 
 use std::sync::{Arc, OnceLock};
 
-use ckb_daemon::device::BragiDevice;
-use ckb_daemon::input::{BindingStore, InputRouter};
-use ckb_daemon::profiles::ProfileStore;
-use ckb_daemon::service::{DeviceInfo, Manager};
-use ckb_daemon::usb::UsbTransport;
 use ckb_devices::protocol::bragi::property;
 use ckb_devices::{find, DeviceEntry};
+use ckb_rust_daemon::device::BragiDevice;
+use ckb_rust_daemon::input::{BindingStore, InputRouter};
+use ckb_rust_daemon::profiles::ProfileStore;
+use ckb_rust_daemon::service::{DeviceInfo, Manager};
+use ckb_rust_daemon::usb::UsbTransport;
 
 fn enumerate() -> Vec<&'static DeviceEntry> {
     let mut found = Vec::new();
@@ -89,7 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .get(pos + 1)
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(10);
-        return ckb_daemon::lighting::run_real(std::time::Duration::from_secs(secs));
+        return ckb_rust_daemon::lighting::run_real(std::time::Duration::from_secs(secs));
     }
 
     let attached = enumerate();
@@ -109,12 +109,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conn = zbus::Connection::session().await?;
     let reply = conn
         .request_name_with_flags(
-            "org.ckb.Daemon",
+            "org.ckb.Rust.Daemon",
             zbus::fdo::RequestNameFlags::DoNotQueue.into(),
         )
         .await?;
     if reply != zbus::fdo::RequestNameReply::PrimaryOwner {
-        return Err(format!("another ckb-daemon is already running ({reply:?})").into());
+        return Err(format!("another ckb-rust-daemon is already running ({reply:?})").into());
     }
 
     // Spawn a lazy engine for every attached Bragi device (falling back to the
@@ -150,13 +150,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if idx == 0 {
                 let router_slot: Arc<OnceLock<Arc<InputRouter>>> = Arc::new(OnceLock::new());
                 let router_cb_slot = router_slot.clone();
-                let on_input: ckb_daemon::usb::InputCallback = Arc::new(move |pkt| {
+                let on_input: ckb_rust_daemon::usb::InputCallback = Arc::new(move |pkt| {
                     if let Some(r) = router_cb_slot.get() {
                         r.handle_raw_packet(pkt);
                     }
                 });
                 let handle =
-                    ckb_daemon::engine::spawn_with_input(entry.vid, entry.pid, Some(on_input));
+                    ckb_rust_daemon::engine::spawn_with_input(entry.vid, entry.pid, Some(on_input));
                 let input_router = Arc::new(InputRouter::new(
                     handle.clone(),
                     km,
@@ -176,15 +176,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 active_id = id.clone();
                 engines.insert(id, handle);
             } else {
-                engines.insert(id, ckb_daemon::engine::spawn(entry.vid, entry.pid));
+                engines.insert(id, ckb_rust_daemon::engine::spawn(entry.vid, entry.pid));
             }
         }
         // Restore last active effect/brightness so software mode, wheel ring,
         // G-keys, and Win-Lock work immediately at login.
-        if let (Some(saved), Some(primary)) = (ckb_daemon::engine::load_last_state(), &primary_engine)
+        if let (Some(saved), Some(primary)) =
+            (ckb_rust_daemon::engine::load_last_state(), &primary_engine)
         {
-            if let Some(spec) = ckb_daemon::engine::EffectSpec::parse(&saved.effect) {
-                if spec != ckb_daemon::engine::EffectSpec::Off {
+            if let Some(spec) = ckb_rust_daemon::engine::EffectSpec::parse(&saved.effect) {
+                if spec != ckb_rust_daemon::engine::EffectSpec::Off {
                     let _ = primary.set(spec);
                     let _ = primary.brightness_percent(saved.brightness_pct);
                 }
@@ -204,8 +205,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         router.clone(),
         active_id,
     );
-    conn.object_server().at("/org/ckb/Daemon", manager).await?;
-    println!("ckb-daemon listening on org.ckb.Daemon");
+    conn.object_server()
+        .at("/org/ckb/Rust/Daemon", manager)
+        .await?;
+    println!("ckb-rust-daemon listening on org.ckb.Rust.Daemon");
 
     // Forward hardware-button state changes (light, lock, wheel, profile) to D-Bus.
     if let (Some(primary), Some(input_router)) = (primary_engine.clone(), router.clone()) {
@@ -213,7 +216,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::spawn(async move {
             let Ok(iface_ref) = conn_sig
                 .object_server()
-                .interface::<_, Manager>("/org/ckb/Daemon")
+                .interface::<_, Manager>("/org/ckb/Rust/Daemon")
                 .await
             else {
                 return;
@@ -221,9 +224,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             while state_rx.recv().await.is_some() {
                 let effect = primary.current();
                 let pct = primary.current_brightness_percent();
-                let wheel = input_router.config().wheel_mode.as_str().to_string();
+                let wheel = input_router.config().active_wheel;
                 let lock = input_router.win_lock();
-                ckb_daemon::engine::save_last_state(&effect, pct);
+                ckb_rust_daemon::engine::save_last_state(&effect, pct);
                 let _ =
                     Manager::state_changed(iface_ref.signal_emitter(), &effect, pct, &wheel, lock)
                         .await;
@@ -237,7 +240,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .first()
             .map(|e| e.name.clone())
             .unwrap_or_else(|| "No device".to_string());
-        if let Err(e) = ckb_daemon::tray::register(
+        if let Err(e) = ckb_rust_daemon::tray::register(
             &conn,
             device_name,
             primary_engine,
