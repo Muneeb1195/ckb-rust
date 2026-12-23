@@ -10,7 +10,7 @@ use zbus::interface;
 use zbus::object_server::SignalEmitter;
 
 use crate::engine::{EffectSpec, EngineHandle};
-use crate::input::{Action, BindingStore, InputRouter, WheelMode};
+use crate::input::{Action, BindingStore, InputRouter, WheelMode, WheelProfile};
 use crate::profiles::ProfileStore;
 
 /// A device as seen over D-Bus.
@@ -182,11 +182,11 @@ impl Manager {
 
     fn current_wheel_mode(&self) -> String {
         match &self.router {
-            Some(r) => r.config().wheel_mode.as_str().to_string(),
+            Some(r) => r.config().active_wheel,
             None => self
                 .bindings
                 .load()
-                .map(|c| c.wheel_mode.as_str().to_string())
+                .map(|c| c.active_wheel)
                 .unwrap_or_else(|_| "volume".into()),
         }
     }
@@ -372,25 +372,56 @@ impl Manager {
         }
     }
 
-    /// Set the K100 Control Wheel mode (`volume`, `brightness`, `scroll`, `track`, `zoom`, `app_switch`).
+    /// Set the active Control Wheel profile by ID (built-in or custom).
     async fn set_wheel_mode(
         &self,
         mode: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), zbus::fdo::Error> {
-        let parsed = WheelMode::parse(&mode).ok_or_else(|| {
-            zbus::fdo::Error::InvalidArgs(format!(
-                "unknown wheel mode '{mode}' (use volume, brightness, scroll, track, zoom, app_switch)"
-            ))
-        })?;
+        let id = mode.trim().to_string();
+        match &self.router {
+            Some(router) => {
+                if router.set_active_wheel(&id).is_err() {
+                    let parsed = WheelMode::parse(&id).ok_or_else(|| {
+                        zbus::fdo::Error::InvalidArgs(format!("unknown wheel profile '{id}'"))
+                    })?;
+                    router
+                        .set_wheel_mode(parsed)
+                        .map_err(zbus::fdo::Error::Failed)?;
+                }
+            }
+            None => {
+                if self.bindings.set_active_wheel(&id).is_err() {
+                    let parsed = WheelMode::parse(&id).ok_or_else(|| {
+                        zbus::fdo::Error::InvalidArgs(format!("unknown wheel profile '{id}'"))
+                    })?;
+                    self.bindings
+                        .set_wheel_mode(parsed)
+                        .map_err(zbus::fdo::Error::Failed)?;
+                }
+            }
+        }
+        self.emit_state(&emitter).await;
+        Ok(())
+    }
+
+    /// Replace and persist the full list of customizable Control Wheel profiles.
+    async fn save_wheel_profiles(
+        &self,
+        profiles_json: String,
+        active_id: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), zbus::fdo::Error> {
+        let profiles: Vec<WheelProfile> = serde_json::from_str(&profiles_json)
+            .map_err(|e| zbus::fdo::Error::InvalidArgs(format!("invalid wheel profiles: {e}")))?;
         match &self.router {
             Some(router) => router
-                .set_wheel_mode(parsed)
+                .save_wheel_profiles(profiles, &active_id)
                 .map(|_| ())
                 .map_err(zbus::fdo::Error::Failed)?,
             None => self
                 .bindings
-                .set_wheel_mode(parsed)
+                .save_wheel_profiles(profiles, &active_id)
                 .map(|_| ())
                 .map_err(zbus::fdo::Error::Failed)?,
         }

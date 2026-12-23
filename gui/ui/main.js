@@ -83,6 +83,8 @@ const state = {
   perKeyColors: new Map(), // keyId -> "#rrggbb"
   bindings: {},
   wheelMode: "volume",
+  wheelProfiles: [],
+  editingWheelIdx: -1,
   selectedBindKey: "g1",
   capturedCodes: [],
   macroSteps: [],
@@ -663,16 +665,82 @@ function scheduleBrightnessPercent(pct) {
 
 /* ───────────────────────────── Keys & Wheel ───────────────────────────── */
 
+const SYSTEM_LABELS = {
+  volume_up: "Volume Up",
+  volume_down: "Volume Down",
+  mute: "Mute Audio",
+  mic_mute: "Mute Microphone",
+  play_pause: "Play / Pause",
+  stop: "Stop Media",
+  next_track: "Next Track",
+  prev_track: "Previous Track",
+  screen_brightness_up: "Screen Brightness Up",
+  screen_brightness_down: "Screen Brightness Down",
+  lock_screen: "Lock Screen",
+  sleep: "Sleep",
+  screenshot: "Screenshot",
+  calculator: "Calculator",
+  file_manager: "File Manager",
+  mail: "Mail",
+  search: "Search",
+  browser_home: "Browser Home",
+  browser_back: "Browser Back",
+  browser_forward: "Browser Forward",
+  browser_refresh: "Browser Refresh",
+  toggle_win_lock: "Toggle Win-Lock",
+  cycle_wheel_mode: "Cycle Control Wheel",
+  toggle_lighting: "Toggle Lighting",
+};
+
+const WHEEL_ACTION_PRESETS = [
+  { key: "volume_up", label: "Volume Up", action: { type: "system", action: "volume_up" } },
+  { key: "volume_down", label: "Volume Down", action: { type: "system", action: "volume_down" } },
+  { key: "bright_up", label: "Keyboard Brightness +10%", action: { type: "brightness_step", delta: 10 } },
+  { key: "bright_down", label: "Keyboard Brightness -10%", action: { type: "brightness_step", delta: -10 } },
+  { key: "scroll_up", label: "Scroll Up", action: { type: "mouse_scroll", delta: 1 } },
+  { key: "scroll_down", label: "Scroll Down", action: { type: "mouse_scroll", delta: -1 } },
+  { key: "next_track", label: "Next Track", action: { type: "system", action: "next_track" } },
+  { key: "prev_track", label: "Previous Track", action: { type: "system", action: "prev_track" } },
+  { key: "zoom_in", label: "Zoom In (Ctrl+=)", action: { type: "combo", codes: [29, 13] } },
+  { key: "zoom_out", label: "Zoom Out (Ctrl+-)", action: { type: "combo", codes: [29, 12] } },
+  { key: "app_next", label: "Next App (Alt+Tab)", action: { type: "combo", codes: [56, 15] } },
+  { key: "app_prev", label: "Prev App (Alt+Shift+Tab)", action: { type: "combo", codes: [56, 42, 15] } },
+  { key: "screen_up", label: "Screen Brightness Up", action: { type: "system", action: "screen_brightness_up" } },
+  { key: "screen_down", label: "Screen Brightness Down", action: { type: "system", action: "screen_brightness_down" } },
+  { key: "tab_next", label: "Next Tab (Ctrl+Tab)", action: { type: "combo", codes: [29, 15] } },
+  { key: "tab_prev", label: "Prev Tab (Ctrl+Shift+Tab)", action: { type: "combo", codes: [29, 42, 15] } },
+  { key: "bracket_right", label: "Brush Larger (])", action: { type: "key", code: 27 } },
+  { key: "bracket_left", label: "Brush Smaller ([)", action: { type: "key", code: 26 } },
+  { key: "right_arrow", label: "Arrow Right", action: { type: "key", code: 106 } },
+  { key: "left_arrow", label: "Arrow Left", action: { type: "key", code: 105 } },
+  { key: "cycle_profile", label: "Cycle Profiles", action: { type: "cycle_profile" } },
+  { key: "disabled", label: "Disabled", action: { type: "disabled" } },
+];
+
+function presetKeyForAction(action) {
+  const j = JSON.stringify(action);
+  const found = WHEEL_ACTION_PRESETS.find((p) => JSON.stringify(p.action) === j);
+  return found ? found.key : "disabled";
+}
+
+function rgbToHex(rgb) {
+  if (!Array.isArray(rgb) || rgb.length < 3) return "#00d2ff";
+  return "#" + rgb.slice(0, 3).map((v) => Math.max(0, Math.min(255, Number(v) || 0)).toString(16).padStart(2, "0")).join("");
+}
+
 function formatAction(action) {
   if (!action || action.type === "default") return "Default";
   switch (action.type) {
     case "disabled": return "Disabled";
+    case "system": return SYSTEM_LABELS[action.action] || action.action;
     case "cycle_profile": return "Cycle profiles";
     case "switch_profile": return `Profile: ${action.name}`;
     case "brightness_step": return `Brightness ${action.delta >= 0 ? "+" : ""}${action.delta}%`;
     case "text": return `Type: ${action.text}`;
     case "command": return `Run: ${action.command}`;
-    case "mouse_button": return action.button === 273 ? "Right click" : action.button === 274 ? "Middle click" : "Left click";
+    case "mouse_scroll": return action.delta >= 0 ? "Scroll Up" : "Scroll Down";
+    case "mouse_button":
+      return { 272: "Left click", 273: "Right click", 274: "Middle click", 275: "Mouse Back", 276: "Mouse Forward" }[action.button] || `Mouse #${action.button}`;
     case "key": return `Key #${action.code}`;
     case "combo": return `Combo (${(action.codes || []).map((c) => `#${c}`).join("+")})`;
     case "macro": return `Macro (${(action.steps || []).length} steps)`;
@@ -680,12 +748,39 @@ function formatAction(action) {
   }
 }
 
+function buildKeysKeyboard() {
+  const kb = $("keys-keyboard");
+  if (!kb || !state.keymap || !Array.isArray(state.keymap.keys)) return;
+  const km = state.keymap;
+  const width = Math.max(1, km.width);
+  const height = Math.max(1, km.height);
+  kb.innerHTML = "";
+  kb.style.aspectRatio = `${width} / ${height}`;
+  km.keys.forEach((k) => {
+    const key = document.createElement("div");
+    const zoneClass = k.zone ? ` zone-${k.zone}` : "";
+    const bound = state.bindings[k.id] ? " bound" : "";
+    const sel = k.id === state.selectedBindKey ? " selected" : "";
+    key.className = `key key-abs${zoneClass}${bound}${sel}`;
+    key.style.left = `${(k.x / width) * 100}%`;
+    key.style.top = `${(k.y / height) * 100}%`;
+    key.style.width = `${(k.w / width) * 100}%`;
+    key.style.height = `${(k.h / height) * 100}%`;
+    key.dataset.bindKey = k.id;
+    key.title = k.label ? `${k.label} (${k.id})` : k.id;
+    if (k.label) key.textContent = k.label;
+    kb.appendChild(key);
+  });
+}
+
 function updateBindFormVisibility() {
   const kind = $("bind-action-type").value;
+  $("bind-row-system").classList.toggle("hidden", kind !== "system");
   $("bind-row-key").classList.toggle("hidden", kind !== "key");
   $("bind-row-text").classList.toggle("hidden", kind !== "text");
   $("bind-row-command").classList.toggle("hidden", kind !== "command");
   $("bind-row-mouse").classList.toggle("hidden", kind !== "mouse_button");
+  $("bind-row-scroll").classList.toggle("hidden", kind !== "mouse_scroll");
   $("bind-row-macro").classList.toggle("hidden", kind !== "macro");
   $("bind-row-profile").classList.toggle("hidden", kind !== "switch_profile");
   $("bind-row-brightness").classList.toggle("hidden", kind !== "brightness_step");
@@ -696,6 +791,9 @@ function loadBindEditor(keyId) {
   $("bind-selected-pill").textContent = keyId.toUpperCase();
   document.querySelectorAll("#bind-key-pills .chip").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.bindKey === keyId);
+  });
+  document.querySelectorAll("#keys-keyboard .key").forEach((el) => {
+    el.classList.toggle("selected", el.dataset.bindKey === keyId);
   });
 
   const sel = $("bind-profile-select");
@@ -708,6 +806,12 @@ function loadBindEditor(keyId) {
     $("bind-action-type").value = "default";
     state.capturedCodes = [];
     state.macroSteps = [];
+  } else if (action.type === "system") {
+    $("bind-action-type").value = "system";
+    $("bind-system-select").value = action.action || "volume_up";
+  } else if (action.type === "mouse_scroll") {
+    $("bind-action-type").value = "mouse_scroll";
+    $("bind-scroll-select").value = action.delta < 0 ? "-1" : "1";
   } else if (action.type === "key") {
     $("bind-action-type").value = "key";
     state.capturedCodes = [action.code];
@@ -742,12 +846,66 @@ function loadBindEditor(keyId) {
   updateBindFormVisibility();
 }
 
+function renderWheelProfiles() {
+  const list = $("wheel-profiles-list");
+  if (!list) return;
+  const active = state.wheelProfiles.find((p) => p.id === state.wheelMode) || state.wheelProfiles[0];
+  $("wheel-current").textContent = active ? active.name : (WHEEL_LABELS[state.wheelMode] || state.wheelMode);
+  list.innerHTML = state.wheelProfiles
+    .map(
+      (p, i) => `
+      <div class="wheel-row ${p.id === state.wheelMode ? "active" : ""}" data-idx="${i}">
+        <label class="wheel-toggle" title="Include in wheel button cycle">
+          <input type="checkbox" data-role="wheel-enable" ${p.enabled ? "checked" : ""} />
+        </label>
+        <span class="wheel-dot" style="background:${rgbToHex(p.color)}"></span>
+        <button class="wheel-name-btn" data-role="wheel-activate" type="button">
+          <strong>${escapeHtml(p.name)}</strong>
+          <span class="hint">${escapeHtml(formatAction(p.ccw))} / ${escapeHtml(formatAction(p.cw))}</span>
+        </button>
+        <button class="btn ghost sm" data-role="wheel-edit" type="button">Edit</button>
+      </div>`
+    )
+    .join("");
+}
+
+function openWheelEditor(idx) {
+  state.editingWheelIdx = idx;
+  const editor = $("wheel-editor");
+  const p = state.wheelProfiles[idx];
+  if (!p) {
+    editor.classList.add("hidden");
+    return;
+  }
+  const opts = WHEEL_ACTION_PRESETS.map(
+    (pr) => `<option value="${pr.key}">${escapeHtml(pr.label)}</option>`
+  ).join("");
+  $("wheel-edit-cw").innerHTML = opts;
+  $("wheel-edit-ccw").innerHTML = opts;
+  $("wheel-edit-name").value = p.name;
+  $("wheel-edit-color").value = rgbToHex(p.color);
+  $("wheel-edit-cw").value = presetKeyForAction(p.cw);
+  $("wheel-edit-ccw").value = presetKeyForAction(p.ccw);
+  $("wheel-delete-btn").classList.toggle("hidden", state.wheelProfiles.length <= 1);
+  editor.classList.remove("hidden");
+}
+
+async function persistWheelProfiles(msg = "Wheel profiles saved") {
+  try {
+    await invoke("save_wheel_profiles", {
+      profilesJson: JSON.stringify(state.wheelProfiles),
+      activeId: state.wheelMode,
+    });
+    renderWheelProfiles();
+    toast(msg, "ok");
+  } catch (err) {
+    toast(String(err), "err");
+  }
+}
+
 function renderBindings() {
-  const mode = state.wheelMode || "volume";
-  $("wheel-current").textContent = WHEEL_LABELS[mode] || mode;
-  document.querySelectorAll("#wheel-modes .seg-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.mode === mode);
-  });
+  renderWheelProfiles();
+  buildKeysKeyboard();
 
   document.querySelectorAll("#bind-key-pills .chip").forEach((btn) => {
     const has = Boolean(state.bindings[btn.dataset.bindKey]);
@@ -763,7 +921,7 @@ function renderBindings() {
   list.innerHTML = entries
     .map(
       ([k, action]) => `
-      <div class="device-row" data-key="${escapeHtml(k)}">
+      <div class="device-row" data-key="${escapeHtml(k)}" style="cursor:pointer">
         <div class="device-row-main">
           <span class="tag protocol">${escapeHtml(k.toUpperCase())}</span>
           <span class="name">${escapeHtml(formatAction(action))}</span>
@@ -781,7 +939,8 @@ async function refreshBindings() {
     const raw = await invoke("get_bindings");
     const parsed = raw ? JSON.parse(raw) : {};
     state.bindings = parsed.bindings || {};
-    state.wheelMode = parsed.wheel_mode || "volume";
+    state.wheelMode = parsed.active_wheel || parsed.wheel_mode || "volume";
+    state.wheelProfiles = Array.isArray(parsed.wheel_profiles) ? parsed.wheel_profiles : [];
     renderBindings();
     loadBindEditor(state.selectedBindKey);
   } catch {
@@ -817,6 +976,10 @@ async function saveCurrentBinding() {
   let action;
   if (kind === "disabled") {
     action = { type: "disabled" };
+  } else if (kind === "system") {
+    action = { type: "system", action: $("bind-system-select").value };
+  } else if (kind === "mouse_scroll") {
+    action = { type: "mouse_scroll", delta: Number($("bind-scroll-select").value) || 1 };
   } else if (kind === "cycle_profile") {
     action = { type: "cycle_profile" };
   } else if (kind === "switch_profile") {
@@ -1514,10 +1677,78 @@ function bindEvents() {
     scheduleBrightnessPercent(Number(ev.target.value));
   });
 
-  /* Keys & Wheel */
-  $("wheel-modes").addEventListener("click", (ev) => {
-    const btn = ev.target.closest(".seg-btn");
-    if (btn) setWheelMode(btn.dataset.mode);
+  /* Keys & Wheel Profiles */
+  $("wheel-profiles-list").addEventListener("click", (ev) => {
+    const row = ev.target.closest(".wheel-row");
+    if (!row) return;
+    const idx = Number(row.dataset.idx);
+    const p = state.wheelProfiles[idx];
+    if (!p) return;
+    if (ev.target.closest('[data-role="wheel-edit"]')) {
+      openWheelEditor(idx);
+    } else if (ev.target.closest('[data-role="wheel-activate"]')) {
+      setWheelMode(p.id);
+    }
+  });
+  $("wheel-profiles-list").addEventListener("change", (ev) => {
+    if (ev.target.dataset.role !== "wheel-enable") return;
+    const idx = Number(ev.target.closest(".wheel-row")?.dataset.idx);
+    if (!Number.isInteger(idx) || !state.wheelProfiles[idx]) return;
+    state.wheelProfiles[idx].enabled = ev.target.checked;
+    persistWheelProfiles("Updated wheel cycle");
+  });
+  $("wheel-add-btn").addEventListener("click", () => {
+    const id = `custom_${Date.now().toString(36)}`;
+    state.wheelProfiles.push({
+      id,
+      name: "Custom",
+      color: [79, 140, 255],
+      enabled: true,
+      cw: { type: "key", code: 27 },
+      ccw: { type: "key", code: 26 },
+    });
+    renderWheelProfiles();
+    openWheelEditor(state.wheelProfiles.length - 1);
+  });
+  $("wheel-reset-btn").addEventListener("click", () => {
+    state.wheelProfiles = [
+      { id: "volume", name: "Volume", color: [0, 210, 255], enabled: true, cw: { type: "system", action: "volume_up" }, ccw: { type: "system", action: "volume_down" } },
+      { id: "brightness", name: "Brightness", color: [255, 235, 180], enabled: true, cw: { type: "brightness_step", delta: 10 }, ccw: { type: "brightness_step", delta: -10 } },
+      { id: "scroll", name: "Scroll", color: [50, 230, 130], enabled: true, cw: { type: "mouse_scroll", delta: 1 }, ccw: { type: "mouse_scroll", delta: -1 } },
+      { id: "track", name: "Track", color: [170, 90, 255], enabled: true, cw: { type: "system", action: "next_track" }, ccw: { type: "system", action: "prev_track" } },
+      { id: "zoom", name: "Zoom", color: [255, 140, 40], enabled: true, cw: { type: "combo", codes: [29, 13] }, ccw: { type: "combo", codes: [29, 12] } },
+      { id: "app_switch", name: "App Switch", color: [255, 77, 141], enabled: true, cw: { type: "combo", codes: [56, 15] }, ccw: { type: "combo", codes: [56, 42, 15] } },
+    ];
+    state.wheelMode = "volume";
+    $("wheel-editor").classList.add("hidden");
+    persistWheelProfiles("Reset wheel profiles to defaults");
+  });
+  $("wheel-save-btn").addEventListener("click", () => {
+    const p = state.wheelProfiles[state.editingWheelIdx];
+    if (!p) return;
+    p.name = $("wheel-edit-name").value.trim() || p.name;
+    p.color = hexToRgb($("wheel-edit-color").value);
+    const cw = WHEEL_ACTION_PRESETS.find((pr) => pr.key === $("wheel-edit-cw").value);
+    const ccw = WHEEL_ACTION_PRESETS.find((pr) => pr.key === $("wheel-edit-ccw").value);
+    if (cw) p.cw = cw.action;
+    if (ccw) p.ccw = ccw.action;
+    $("wheel-editor").classList.add("hidden");
+    persistWheelProfiles(`Saved “${p.name}”`);
+  });
+  $("wheel-delete-btn").addEventListener("click", () => {
+    if (state.wheelProfiles.length <= 1) return;
+    state.wheelProfiles.splice(state.editingWheelIdx, 1);
+    if (!state.wheelProfiles.some((p) => p.id === state.wheelMode)) {
+      state.wheelMode = state.wheelProfiles[0].id;
+    }
+    $("wheel-editor").classList.add("hidden");
+    persistWheelProfiles("Deleted wheel profile");
+  });
+  $("wheel-close-btn").addEventListener("click", () => $("wheel-editor").classList.add("hidden"));
+
+  $("keys-keyboard").addEventListener("click", (ev) => {
+    const keyEl = ev.target.closest("[data-bind-key]");
+    if (keyEl) loadBindEditor(keyEl.dataset.bindKey);
   });
   $("bind-key-pills").addEventListener("click", (ev) => {
     const btn = ev.target.closest("[data-bind-key]");
@@ -1546,17 +1777,20 @@ function bindEvents() {
     $("macro-summary").textContent = "0 steps";
   });
   $("bindings-list").addEventListener("click", async (ev) => {
-    const btn = ev.target.closest('[data-role="clear-binding"]');
-    if (!btn) return;
-    const keyId = btn.closest(".device-row")?.dataset.key;
+    const row = ev.target.closest(".device-row");
+    const keyId = row?.dataset.key;
     if (!keyId) return;
-    try {
-      await invoke("clear_binding", { keyId });
-      delete state.bindings[keyId];
-      renderBindings();
-      toast(`Removed binding for ${keyId.toUpperCase()}`, "ok");
-    } catch (err) {
-      toast(String(err), "err");
+    if (ev.target.closest('[data-role="clear-binding"]')) {
+      try {
+        await invoke("clear_binding", { keyId });
+        delete state.bindings[keyId];
+        renderBindings();
+        toast(`Removed binding for ${keyId.toUpperCase()}`, "ok");
+      } catch (err) {
+        toast(String(err), "err");
+      }
+    } else {
+      loadBindEditor(keyId);
     }
   });
 
@@ -1768,10 +2002,7 @@ window.addEventListener("DOMContentLoaded", () => {
       }
       if (typeof p.wheelMode === "string" && p.wheelMode) {
         state.wheelMode = p.wheelMode;
-        $("wheel-current").textContent = WHEEL_LABELS[p.wheelMode] || p.wheelMode;
-        document.querySelectorAll("#wheel-modes .seg-btn").forEach((btn) => {
-          btn.classList.toggle("active", btn.dataset.mode === p.wheelMode);
-        });
+        renderWheelProfiles();
       }
       if (typeof p.winLock === "boolean") {
         document.querySelectorAll("#winlock-toggle .seg-btn").forEach((btn) => {

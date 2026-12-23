@@ -98,7 +98,37 @@ pub enum MacroStep {
     Delay { ms: u32 },
 }
 
-/// Action bound to a key.
+/// System, media, power, desktop, and driver actions (ckb-next parity).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemAction {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    MicMute,
+    PlayPause,
+    Stop,
+    NextTrack,
+    PrevTrack,
+    ScreenBrightnessUp,
+    ScreenBrightnessDown,
+    Sleep,
+    LockScreen,
+    Screenshot,
+    Calculator,
+    BrowserHome,
+    BrowserBack,
+    BrowserForward,
+    BrowserRefresh,
+    FileManager,
+    Mail,
+    Search,
+    ToggleWinLock,
+    CycleWheelMode,
+    ToggleLighting,
+}
+
+/// Action bound to a key or Control Wheel direction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
@@ -110,18 +140,165 @@ pub enum Action {
     Text { text: String },
     Command { command: String },
     MouseButton { button: u16 },
+    MouseScroll { delta: i32 },
+    System { action: SystemAction },
     SwitchProfile { name: String },
     CycleProfile,
     BrightnessStep { delta: i8 },
 }
 
+/// A customizable Control Wheel profile (name, ring color, enabled, CW/CCW actions).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WheelProfile {
+    pub id: String,
+    pub name: String,
+    pub color: [u8; 3],
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub cw: Action,
+    pub ccw: Action,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_active_wheel() -> String {
+    "volume".to_string()
+}
+
+pub fn default_wheel_profiles() -> Vec<WheelProfile> {
+    vec![
+        WheelProfile {
+            id: "volume".into(),
+            name: "Volume".into(),
+            color: [0, 210, 255],
+            enabled: true,
+            cw: Action::System {
+                action: SystemAction::VolumeUp,
+            },
+            ccw: Action::System {
+                action: SystemAction::VolumeDown,
+            },
+        },
+        WheelProfile {
+            id: "brightness".into(),
+            name: "Brightness".into(),
+            color: [255, 235, 180],
+            enabled: true,
+            cw: Action::BrightnessStep { delta: 10 },
+            ccw: Action::BrightnessStep { delta: -10 },
+        },
+        WheelProfile {
+            id: "scroll".into(),
+            name: "Scroll".into(),
+            color: [50, 230, 130],
+            enabled: true,
+            cw: Action::MouseScroll { delta: 1 },
+            ccw: Action::MouseScroll { delta: -1 },
+        },
+        WheelProfile {
+            id: "track".into(),
+            name: "Track".into(),
+            color: [170, 90, 255],
+            enabled: true,
+            cw: Action::System {
+                action: SystemAction::NextTrack,
+            },
+            ccw: Action::System {
+                action: SystemAction::PrevTrack,
+            },
+        },
+        WheelProfile {
+            id: "zoom".into(),
+            name: "Zoom".into(),
+            color: [255, 140, 40],
+            enabled: true,
+            cw: Action::Combo {
+                codes: vec![KEY_LEFTCTRL, KEY_EQUAL],
+            },
+            ccw: Action::Combo {
+                codes: vec![KEY_LEFTCTRL, KEY_MINUS],
+            },
+        },
+        WheelProfile {
+            id: "app_switch".into(),
+            name: "App Switch".into(),
+            color: [255, 77, 141],
+            enabled: true,
+            cw: Action::Combo {
+                codes: vec![KEY_LEFTALT, KEY_TAB],
+            },
+            ccw: Action::Combo {
+                codes: vec![KEY_LEFTALT, KEY_LEFTSHIFT, KEY_TAB],
+            },
+        },
+    ]
+}
+
 /// Persisted binding configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BindingsConfig {
     #[serde(default)]
     pub bindings: BTreeMap<String, Action>,
     #[serde(default)]
     pub wheel_mode: WheelMode,
+    #[serde(default = "default_wheel_profiles")]
+    pub wheel_profiles: Vec<WheelProfile>,
+    #[serde(default = "default_active_wheel")]
+    pub active_wheel: String,
+}
+
+impl Default for BindingsConfig {
+    fn default() -> Self {
+        Self {
+            bindings: BTreeMap::new(),
+            wheel_mode: WheelMode::default(),
+            wheel_profiles: default_wheel_profiles(),
+            active_wheel: default_active_wheel(),
+        }
+    }
+}
+
+impl BindingsConfig {
+    pub fn current_wheel_profile(&self) -> WheelProfile {
+        if let Some(p) = self.wheel_profiles.iter().find(|p| p.id == self.active_wheel) {
+            return p.clone();
+        }
+        if let Some(p) = self.wheel_profiles.iter().find(|p| p.enabled) {
+            return p.clone();
+        }
+        self.wheel_profiles
+            .first()
+            .cloned()
+            .unwrap_or_else(|| default_wheel_profiles().remove(0))
+    }
+
+    pub fn cycle_wheel(&mut self) -> WheelProfile {
+        let enabled: Vec<usize> = self
+            .wheel_profiles
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.enabled)
+            .map(|(i, _)| i)
+            .collect();
+        if enabled.is_empty() {
+            return self.current_wheel_profile();
+        }
+        let cur_pos = enabled
+            .iter()
+            .position(|&i| self.wheel_profiles[i].id == self.active_wheel);
+        let next_pos = match cur_pos {
+            Some(pos) => (pos + 1) % enabled.len(),
+            None => 0,
+        };
+        let next = self.wheel_profiles[enabled[next_pos]].clone();
+        self.active_wheel = next.id.clone();
+        if let Some(wm) = WheelMode::parse(&next.id) {
+            self.wheel_mode = wm;
+        }
+        next
+    }
 }
 
 /// JSON-backed binding store at `$XDG_CONFIG_HOME/ckb-parity/bindings.json`.
@@ -196,6 +373,48 @@ impl BindingStore {
     pub fn set_wheel_mode(&self, mode: WheelMode) -> Result<BindingsConfig, String> {
         let mut cfg = self.load()?;
         cfg.wheel_mode = mode;
+        cfg.active_wheel = mode.as_str().to_string();
+        self.save(&cfg)?;
+        Ok(cfg)
+    }
+
+    pub fn set_active_wheel(&self, id: &str) -> Result<BindingsConfig, String> {
+        let mut cfg = self.load()?;
+        if !cfg.wheel_profiles.iter().any(|p| p.id == id) {
+            return Err(format!("unknown wheel profile '{id}'"));
+        }
+        cfg.active_wheel = id.to_string();
+        if let Some(wm) = WheelMode::parse(id) {
+            cfg.wheel_mode = wm;
+        }
+        self.save(&cfg)?;
+        Ok(cfg)
+    }
+
+    pub fn save_wheel_profiles(
+        &self,
+        profiles: Vec<WheelProfile>,
+        active_id: &str,
+    ) -> Result<BindingsConfig, String> {
+        if profiles.is_empty() {
+            return Err("at least one wheel profile is required".into());
+        }
+        let mut cfg = self.load()?;
+        let next_active = if profiles.iter().any(|p| p.id == active_id) {
+            active_id.to_string()
+        } else {
+            profiles
+                .iter()
+                .find(|p| p.enabled)
+                .unwrap_or(&profiles[0])
+                .id
+                .clone()
+        };
+        cfg.wheel_profiles = profiles;
+        cfg.active_wheel = next_active.clone();
+        if let Some(wm) = WheelMode::parse(&next_active) {
+            cfg.wheel_mode = wm;
+        }
         self.save(&cfg)?;
         Ok(cfg)
     }
@@ -224,10 +443,26 @@ const KEY_LEFTSHIFT: u16 = 42;
 const KEY_LEFTALT: u16 = 56;
 const KEY_LEFTMETA: u16 = 125;
 const KEY_RIGHTMETA: u16 = 126;
+const KEY_MUTE: u16 = 113;
 const KEY_VOLUMEDOWN: u16 = 114;
 const KEY_VOLUMEUP: u16 = 115;
+const KEY_SLEEP: u16 = 142;
+const KEY_CALC: u16 = 140;
+const KEY_FILE: u16 = 144;
+const KEY_MAIL: u16 = 155;
+const KEY_BACK: u16 = 158;
+const KEY_FORWARD: u16 = 159;
 const KEY_NEXTSONG: u16 = 163;
+const KEY_PLAYPAUSE: u16 = 164;
 const KEY_PREVIOUSSONG: u16 = 165;
+const KEY_STOPCD: u16 = 166;
+const KEY_HOMEPAGE: u16 = 172;
+const KEY_REFRESH: u16 = 173;
+const KEY_SEARCH: u16 = 217;
+const KEY_BRIGHTNESSDOWN: u16 = 224;
+const KEY_BRIGHTNESSUP: u16 = 225;
+const KEY_MICMUTE: u16 = 248;
+const KEY_SYSRQ: u16 = 99;
 const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
 
 #[repr(C)]
@@ -479,7 +714,7 @@ impl InputRouter {
         let initial = store.load().unwrap_or_default();
         engine.set_indicators(Indicators {
             win_lock: false,
-            wheel_color: initial.wheel_mode.ring_color(),
+            wheel_color: initial.current_wheel_profile().color,
             show_wheel: true,
         });
         Self {
@@ -513,7 +748,7 @@ impl InputRouter {
     fn sync_indicators(&self) {
         let ind = Indicators {
             win_lock: self.win_lock.load(Ordering::Relaxed),
-            wheel_color: self.config().wheel_mode.ring_color(),
+            wheel_color: self.config().current_wheel_profile().color,
             show_wheel: true,
         };
         self.engine.set_indicators(ind);
@@ -693,6 +928,30 @@ impl InputRouter {
         Ok(cfg)
     }
 
+    pub fn set_active_wheel(&self, id: &str) -> Result<BindingsConfig, String> {
+        let cfg = self.store.set_active_wheel(id)?;
+        if let Ok(mut g) = self.config.lock() {
+            *g = cfg.clone();
+        }
+        self.sync_indicators();
+        self.notify_state();
+        Ok(cfg)
+    }
+
+    pub fn save_wheel_profiles(
+        &self,
+        profiles: Vec<WheelProfile>,
+        active_id: &str,
+    ) -> Result<BindingsConfig, String> {
+        let cfg = self.store.save_wheel_profiles(profiles, active_id)?;
+        if let Ok(mut g) = self.config.lock() {
+            *g = cfg.clone();
+        }
+        self.sync_indicators();
+        self.notify_state();
+        Ok(cfg)
+    }
+
     /// Replace and persist the entire bindings + wheel-mode configuration.
     pub fn apply_config(&self, cfg: BindingsConfig) -> Result<(), String> {
         self.store.save(&cfg)?;
@@ -764,43 +1023,23 @@ impl InputRouter {
     }
 
     fn handle_dial(&self, delta: i32) {
-        let sign = if delta > 0 { 1 } else { -1 };
-        let mode = self.config().wheel_mode;
-        match mode {
-            WheelMode::Volume => {
-                let code = if sign > 0 {
-                    KEY_VOLUMEUP
-                } else {
-                    KEY_VOLUMEDOWN
-                };
-                self.with_emitter(|em| em.tap_key(code));
-            }
-            WheelMode::Brightness => {
-                self.step_brightness(sign * 10);
-            }
-            WheelMode::Scroll => {
-                self.with_emitter(|em| em.scroll(sign));
-            }
-            WheelMode::Track => {
-                let code = if sign > 0 {
-                    KEY_NEXTSONG
-                } else {
-                    KEY_PREVIOUSSONG
-                };
-                self.with_emitter(|em| em.tap_key(code));
-            }
-            WheelMode::Zoom => {
-                let key = if sign > 0 { KEY_EQUAL } else { KEY_MINUS };
-                self.with_emitter(|em| em.send_combo(&[KEY_LEFTCTRL, key]));
-            }
-            WheelMode::AppSwitch => {
-                if sign > 0 {
-                    self.with_emitter(|em| em.send_combo(&[KEY_LEFTALT, KEY_TAB]));
-                } else {
-                    self.with_emitter(|em| em.send_combo(&[KEY_LEFTALT, KEY_LEFTSHIFT, KEY_TAB]));
-                }
-            }
+        let profile = self.config().current_wheel_profile();
+        let action = if delta > 0 { profile.cw } else { profile.ccw };
+        self.dispatch_action(action);
+    }
+
+    fn cycle_wheel_profile(&self) {
+        let cfg_opt = if let Ok(mut g) = self.config.lock() {
+            g.cycle_wheel();
+            Some(g.clone())
+        } else {
+            None
+        };
+        if let Some(cfg) = cfg_opt {
+            let _ = self.store.save(&cfg);
         }
+        self.sync_indicators();
+        self.notify_state();
     }
 
     fn handle_key_press(&self, key_id: &str) {
@@ -817,12 +1056,7 @@ impl InputRouter {
 
         // Sensible built-in defaults for Corsair-only keys when unbound.
         match key_id {
-            "ctrlwheelb" => {
-                let next = self.config().wheel_mode.next();
-                if let Err(e) = self.set_wheel_mode(next) {
-                    eprintln!("input: wheel mode save failed: {e}");
-                }
-            }
+            "ctrlwheelb" => self.cycle_wheel_profile(),
             "profswitch" => self.cycle_profile(),
             "light" => {
                 let cur = self.engine.current_brightness_percent();
@@ -898,9 +1132,68 @@ impl InputRouter {
                     .spawn();
             }
             Action::MouseButton { button } => self.with_emitter(|em| em.tap_mouse(button)),
+            Action::MouseScroll { delta } => self.with_emitter(|em| em.scroll(delta)),
+            Action::System { action } => self.dispatch_system(action),
             Action::SwitchProfile { name } => self.apply_profile(&name),
             Action::CycleProfile => self.cycle_profile(),
             Action::BrightnessStep { delta } => self.step_brightness(i32::from(delta)),
+        }
+    }
+
+    fn dispatch_system(&self, action: SystemAction) {
+        let code = match action {
+            SystemAction::VolumeUp => Some(KEY_VOLUMEUP),
+            SystemAction::VolumeDown => Some(KEY_VOLUMEDOWN),
+            SystemAction::Mute => Some(KEY_MUTE),
+            SystemAction::MicMute => Some(KEY_MICMUTE),
+            SystemAction::PlayPause => Some(KEY_PLAYPAUSE),
+            SystemAction::Stop => Some(KEY_STOPCD),
+            SystemAction::NextTrack => Some(KEY_NEXTSONG),
+            SystemAction::PrevTrack => Some(KEY_PREVIOUSSONG),
+            SystemAction::ScreenBrightnessUp => Some(KEY_BRIGHTNESSUP),
+            SystemAction::ScreenBrightnessDown => Some(KEY_BRIGHTNESSDOWN),
+            SystemAction::Sleep => Some(KEY_SLEEP),
+            SystemAction::Screenshot => Some(KEY_SYSRQ),
+            SystemAction::Calculator => Some(KEY_CALC),
+            SystemAction::BrowserHome => Some(KEY_HOMEPAGE),
+            SystemAction::BrowserBack => Some(KEY_BACK),
+            SystemAction::BrowserForward => Some(KEY_FORWARD),
+            SystemAction::BrowserRefresh => Some(KEY_REFRESH),
+            SystemAction::FileManager => Some(KEY_FILE),
+            SystemAction::Mail => Some(KEY_MAIL),
+            SystemAction::Search => Some(KEY_SEARCH),
+            SystemAction::LockScreen => {
+                let _ = Command::new("loginctl")
+                    .arg("lock-session")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+                None
+            }
+            SystemAction::ToggleWinLock => {
+                let prev = self.win_lock.load(Ordering::Relaxed);
+                self.set_win_lock(!prev);
+                None
+            }
+            SystemAction::CycleWheelMode => {
+                self.cycle_wheel_profile();
+                None
+            }
+            SystemAction::ToggleLighting => {
+                if self.engine.current() != "off" {
+                    let _ = self.engine.set(EffectSpec::Off);
+                } else if let Some(saved) = crate::engine::load_last_state() {
+                    if let Some(spec) = EffectSpec::parse(&saved.effect) {
+                        let _ = self.engine.set(spec);
+                    }
+                }
+                self.notify_state();
+                None
+            }
+        };
+        if let Some(code) = code {
+            self.with_emitter(|em| em.tap_key(code));
         }
     }
 
@@ -1010,5 +1303,27 @@ mod tests {
         assert_eq!(WheelMode::AppSwitch.ring_color(), [255, 77, 141]);
         assert_eq!(ascii_to_evdev('A'), Some((30, true)));
         assert_eq!(ascii_to_evdev('a'), Some((30, false)));
+    }
+
+    #[test]
+    fn wheel_profiles_cycle_skips_disabled_and_round_trips() {
+        let mut cfg = BindingsConfig::default();
+        assert_eq!(cfg.wheel_profiles.len(), 6);
+        cfg.wheel_profiles[1].enabled = false; // skip brightness
+        let next = cfg.cycle_wheel();
+        assert_eq!(next.id, "scroll");
+        assert_eq!(cfg.active_wheel, "scroll");
+
+        let json = serde_json::to_string(&Action::System {
+            action: SystemAction::MicMute,
+        })
+        .unwrap();
+        let parsed: Action = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            parsed,
+            Action::System {
+                action: SystemAction::MicMute
+            }
+        );
     }
 }

@@ -33,6 +33,7 @@ trait Daemon {
     async fn set_binding(&self, key_id: &str, action_json: &str) -> zbus::Result<()>;
     async fn clear_binding(&self, key_id: &str) -> zbus::Result<()>;
     async fn set_wheel_mode(&self, mode: &str) -> zbus::Result<()>;
+    async fn save_wheel_profiles(&self, profiles_json: &str, active_id: &str) -> zbus::Result<()>;
     async fn list_profiles(&self) -> zbus::Result<Vec<(String, String, u8)>>;
     async fn save_profile(
         &self,
@@ -265,6 +266,20 @@ async fn set_wheel_mode(state: tauri::State<'_, BusState>, mode: String) -> Resu
 }
 
 #[tauri::command]
+async fn save_wheel_profiles(
+    state: tauri::State<'_, BusState>,
+    profiles_json: String,
+    active_id: String,
+) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .save_wheel_profiles(&profiles_json, &active_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn device_details(state: tauri::State<'_, BusState>) -> Result<DeviceDetails, String> {
     let (app, bld, rate) = state
         .proxy()
@@ -473,6 +488,7 @@ fn main() {
             set_binding,
             clear_binding,
             set_wheel_mode,
+            save_wheel_profiles,
             list_profiles,
             save_profile,
             delete_profile,

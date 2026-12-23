@@ -235,18 +235,40 @@
             <div class="card poll-card">
               <div class="card-head">
                 <div>
-                  <h2>Control Wheel</h2>
-                  <p class="hint">Press the center button on the keyboard to cycle, or pick a mode here</p>
+                  <h2>Control Wheel Profiles</h2>
+                  <p class="hint">Customize each mode's ring color, actions, and cycle order (press the center wheel button on the K100 to cycle)</p>
                 </div>
-                <span class="pill accent" id="wheel-current">Volume</span>
+                <div class="canvas-head-right">
+                  <span class="pill accent" id="wheel-current">Volume</span>
+                  <button class="text-btn" id="wheel-add-btn" type="button">+ Add</button>
+                  <button class="text-btn" id="wheel-reset-btn" type="button">Reset</button>
+                </div>
               </div>
-              <div class="segmented wide" id="wheel-modes">
-                <button class="seg-btn" data-mode="volume" type="button">Volume</button>
-                <button class="seg-btn" data-mode="brightness" type="button">Brightness</button>
-                <button class="seg-btn" data-mode="scroll" type="button">Scroll</button>
-                <button class="seg-btn" data-mode="track" type="button">Track</button>
-                <button class="seg-btn" data-mode="zoom" type="button">Zoom</button>
-                <button class="seg-btn" data-mode="app_switch" type="button">App Switch</button>
+              <div class="wheel-list" id="wheel-profiles-list"></div>
+              <div class="wheel-editor hidden" id="wheel-editor">
+                <div class="wheel-editor-grid">
+                  <div class="control-row">
+                    <label for="wheel-edit-name">Name</label>
+                    <input type="text" id="wheel-edit-name" maxlength="32" class="hex-input" style="width:180px" />
+                  </div>
+                  <div class="control-row">
+                    <label for="wheel-edit-color">Ring color</label>
+                    <input type="color" id="wheel-edit-color" value="#00d2ff" />
+                  </div>
+                  <div class="control-row">
+                    <label for="wheel-edit-cw">Clockwise (CW)</label>
+                    <select id="wheel-edit-cw"></select>
+                  </div>
+                  <div class="control-row">
+                    <label for="wheel-edit-ccw">Counter-CW (CCW)</label>
+                    <select id="wheel-edit-ccw"></select>
+                  </div>
+                </div>
+                <div class="card-foot">
+                  <button class="btn primary sm" id="wheel-save-btn" type="button">Save wheel profiles</button>
+                  <button class="btn ghost sm" id="wheel-delete-btn" type="button">Delete profile</button>
+                  <button class="btn ghost sm" id="wheel-close-btn" type="button">Done</button>
+                </div>
               </div>
             </div>
 
@@ -254,9 +276,15 @@
               <div class="card-head">
                 <div>
                   <h2>Key Remapping &amp; Macros</h2>
-                  <p class="hint">Select a macro or special key to customize its action</p>
+                  <p class="hint">Click any key on the keyboard below (or a quick-pick chip) to assign a system action, shortcut, mouse click, macro, or command</p>
                 </div>
                 <span class="pill" id="bind-selected-pill">G1</span>
+              </div>
+
+              <div class="preview-stage keys-stage">
+                <div class="keyboard-wrap keys-kb-wrap" id="keys-keyboard-wrap">
+                  <div class="keyboard keymap-canvas" id="keys-keyboard"></div>
+                </div>
               </div>
 
               <div class="zone-chips bind-key-pills" id="bind-key-pills">
@@ -270,6 +298,7 @@
                 <button class="chip" data-bind-key="light" type="button">Light</button>
                 <button class="chip" data-bind-key="lock" type="button">Win-Lock</button>
                 <button class="chip" data-bind-key="ctrlwheelb" type="button">Wheel Btn</button>
+                <button class="chip" data-bind-key="caps" type="button">CapsLock</button>
               </div>
 
               <div class="control-list bind-form">
@@ -277,15 +306,63 @@
                   <label for="bind-action-type">Action</label>
                   <select id="bind-action-type">
                     <option value="default">Default (built-in)</option>
+                    <option value="system">System &amp; Media</option>
                     <option value="key">Key / Shortcut</option>
+                    <option value="mouse_button">Mouse Click</option>
+                    <option value="mouse_scroll">Mouse Scroll</option>
+                    <option value="macro">Macro sequence</option>
                     <option value="text">Type text</option>
                     <option value="command">Run command</option>
-                    <option value="mouse_button">Mouse button</option>
-                    <option value="macro">Macro sequence</option>
                     <option value="switch_profile">Switch profile</option>
                     <option value="cycle_profile">Cycle profiles</option>
-                    <option value="brightness_step">Brightness step</option>
+                    <option value="brightness_step">Keyboard brightness step</option>
                     <option value="disabled">Disabled</option>
+                  </select>
+                </div>
+
+                <div class="control-row hidden" id="bind-row-system">
+                  <label for="bind-system-select">System Action</label>
+                  <select id="bind-system-select">
+                    <optgroup label="Audio &amp; Media">
+                      <option value="volume_up">Volume Up</option>
+                      <option value="volume_down">Volume Down</option>
+                      <option value="mute">Mute Audio</option>
+                      <option value="mic_mute">Mute Microphone</option>
+                      <option value="play_pause">Play / Pause</option>
+                      <option value="stop">Stop Media</option>
+                      <option value="next_track">Next Track</option>
+                      <option value="prev_track">Previous Track</option>
+                    </optgroup>
+                    <optgroup label="Display &amp; Power">
+                      <option value="screen_brightness_up">Screen Brightness Up</option>
+                      <option value="screen_brightness_down">Screen Brightness Down</option>
+                      <option value="lock_screen">Lock Screen</option>
+                      <option value="sleep">Sleep</option>
+                      <option value="screenshot">Screenshot</option>
+                    </optgroup>
+                    <optgroup label="Desktop &amp; Browser">
+                      <option value="calculator">Calculator</option>
+                      <option value="file_manager">File Manager</option>
+                      <option value="mail">Mail</option>
+                      <option value="search">Search</option>
+                      <option value="browser_home">Browser Home</option>
+                      <option value="browser_back">Browser Back</option>
+                      <option value="browser_forward">Browser Forward</option>
+                      <option value="browser_refresh">Browser Refresh</option>
+                    </optgroup>
+                    <optgroup label="Keyboard Controls">
+                      <option value="toggle_win_lock">Toggle Win-Lock</option>
+                      <option value="cycle_wheel_mode">Cycle Control Wheel</option>
+                      <option value="toggle_lighting">Toggle Lighting On/Off</option>
+                    </optgroup>
+                  </select>
+                </div>
+
+                <div class="control-row hidden" id="bind-row-scroll">
+                  <label for="bind-scroll-select">Direction</label>
+                  <select id="bind-scroll-select">
+                    <option value="1">Scroll Up</option>
+                    <option value="-1">Scroll Down</option>
                   </select>
                 </div>
 
@@ -305,6 +382,8 @@
                     <option value="272">Left click</option>
                     <option value="273">Right click</option>
                     <option value="274">Middle click</option>
+                    <option value="275">Back (Mouse 4)</option>
+                    <option value="276">Forward (Mouse 5)</option>
                   </select>
                 </div>
 
@@ -346,7 +425,7 @@
               <div class="card-head">
                 <div>
                   <h2>Active bindings</h2>
-                  <p class="hint">Saved custom actions applied automatically in software mode</p>
+                  <p class="hint">Click any binding to edit it, or remove it</p>
                 </div>
               </div>
               <div class="device-list" id="bindings-list"></div>
