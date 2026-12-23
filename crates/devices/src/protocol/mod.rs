@@ -4,3 +4,5 @@
 //! transport and feeds bytes through these codecs.
 
 pub mod bragi;
+pub mod legacy;
+pub mod nxp;
