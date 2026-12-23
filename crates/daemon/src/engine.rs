@@ -69,6 +69,7 @@ pub const WHEEL_RING_LEDS: [usize; 8] = [189, 182, 183, 184, 185, 186, 187, 188]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Indicators {
     pub win_lock: bool,
+    pub audio_muted: bool,
     pub wheel_color: Rgb,
     pub show_wheel: bool,
     /// When `Some(0..=100)`, renders a clockwise gauge across the 8 ring LEDs.
@@ -81,6 +82,7 @@ impl Default for Indicators {
     fn default() -> Self {
         Self {
             win_lock: false,
+            audio_muted: false,
             wheel_color: [0, 210, 255],
             show_wheel: true,
             wheel_level: None,
@@ -89,13 +91,20 @@ impl Default for Indicators {
     }
 }
 
-/// Apply Win-Lock (`LED 114`) and Control Wheel ring (`LEDs 182..=189`) overlays.
+/// Apply Win-Lock (`LED 114`), Mute (`LED 102`), and Control Wheel ring (`LEDs 182..=189`) overlays.
 pub fn apply_indicators(colors: &mut [Rgb], ind: Indicators, has_k100_layout: bool) {
     if !has_k100_layout {
         return;
     }
-    if ind.win_lock && colors.len() > 114 {
-        colors[114] = [255, 25, 25];
+    if colors.len() > 114 {
+        colors[114] = if ind.win_lock { [255, 25, 25] } else { [0, 0, 0] };
+    }
+    if colors.len() > 102 {
+        colors[102] = if ind.audio_muted {
+            [255, 25, 25]
+        } else {
+            [0, 0, 0]
+        };
     }
     if ind.show_wheel && colors.len() > 189 {
         if ind.wheel_muted {
@@ -999,6 +1008,7 @@ mod tests {
         let mut frame = vec![[10u8, 10, 10]; LEDS];
         let ind = Indicators {
             win_lock: true,
+            audio_muted: true,
             wheel_color: [0, 210, 255],
             show_wheel: true,
             wheel_level: None,
@@ -1006,9 +1016,17 @@ mod tests {
         };
         apply_indicators(&mut frame, ind, true);
         assert_eq!(frame[114], [255, 25, 25]);
+        assert_eq!(frame[102], [255, 25, 25]);
         assert_eq!(frame[182], [0, 210, 255]);
         assert_eq!(frame[189], [0, 210, 255]);
         assert_eq!(frame[4], [10, 10, 10]);
+
+        // Off states turn Win-Lock (114) and Mute (102) completely off.
+        let mut off_ind = vec![[200u8, 200, 200]; LEDS];
+        apply_indicators(&mut off_ind, Indicators::default(), true);
+        assert_eq!(off_ind[114], [0, 0, 0]);
+        assert_eq!(off_ind[102], [0, 0, 0]);
+        assert_eq!(off_ind[4], [200, 200, 200]);
 
         // 50% gauge lights the first 4 clockwise LEDs fully and dims the rest to 10%.
         let mut half = vec![[0u8, 0, 0]; LEDS];
@@ -1016,6 +1034,7 @@ mod tests {
             &mut half,
             Indicators {
                 win_lock: false,
+                audio_muted: false,
                 wheel_color: [0, 200, 100],
                 show_wheel: true,
                 wheel_level: Some(50),
@@ -1036,6 +1055,7 @@ mod tests {
             &mut zero,
             Indicators {
                 win_lock: false,
+                audio_muted: false,
                 wheel_color: [100, 200, 250],
                 show_wheel: true,
                 wheel_level: Some(0),
@@ -1052,6 +1072,7 @@ mod tests {
             &mut muted,
             Indicators {
                 win_lock: false,
+                audio_muted: true,
                 wheel_color: [0, 200, 255],
                 show_wheel: true,
                 wheel_level: Some(80),
@@ -1062,5 +1083,6 @@ mod tests {
         for &led in &WHEEL_RING_LEDS {
             assert_eq!(muted[led], [120, 15, 15]);
         }
+        assert_eq!(muted[102], [255, 25, 25]);
     }
 }

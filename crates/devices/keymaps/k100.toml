@@ -610,21 +610,43 @@ zone = "logo"
 id = "mute"
 label = "Mute"
 led = 102
-x = 19.6
-y = 0.72
-w = 0.95
-h = 0.65
+x = 19.60
+y = 0.44
+w = 1.05
+h = 1.12
 zone = "media"
 evdev = 113
+
+[[keys]]
+id = "voldn"
+label = "Vol−"
+led = 104
+x = 20.80
+y = 0.44
+w = 1.72
+h = 0.48
+zone = "media"
+evdev = 114
+
+[[keys]]
+id = "volup"
+label = "Vol+"
+led = 103
+x = 22.62
+y = 0.44
+w = 1.73
+h = 0.48
+zone = "media"
+evdev = 115
 
 [[keys]]
 id = "stop"
 label = "■"
 led = 123
-x = 20.8
-y = 0.72
-w = 0.85
-h = 0.65
+x = 20.80
+y = 1.02
+w = 0.84
+h = 0.54
 zone = "media"
 evdev = 166
 
@@ -632,10 +654,10 @@ evdev = 166
 id = "prev"
 label = "◀◀"
 led = 126
-x = 21.7
-y = 0.72
-w = 0.85
-h = 0.65
+x = 21.70
+y = 1.02
+w = 0.84
+h = 0.54
 zone = "media"
 evdev = 165
 
@@ -643,10 +665,10 @@ evdev = 165
 id = "play"
 label = "▶‖"
 led = 124
-x = 22.6
-y = 0.72
-w = 0.85
-h = 0.65
+x = 22.60
+y = 1.02
+w = 0.84
+h = 0.54
 zone = "media"
 evdev = 164
 
@@ -654,10 +676,10 @@ evdev = 164
 id = "next"
 label = "▶▶"
 led = 125
-x = 23.5
-y = 0.72
+x = 23.50
+y = 1.02
 w = 0.85
-h = 0.65
+h = 0.54
 zone = "media"
 evdev = 163
 

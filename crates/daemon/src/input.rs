@@ -525,7 +525,7 @@ pub struct InputRouter {
     prev_bits: Mutex<[u8; 24]>,
     emitter: Arc<Mutex<Option<UinputEmitter>>>,
     emitter_failed: AtomicBool,
-    win_lock: AtomicBool,
+    win_lock: Arc<AtomicBool>,
     wheel_level_cache: Arc<Mutex<(Option<u8>, bool)>>,
     volume_poll_pending: Arc<AtomicBool>,
     engine: EngineHandle,
@@ -549,7 +549,7 @@ impl InputRouter {
             prev_bits: Mutex::new([0u8; 24]),
             emitter: Arc::new(Mutex::new(None)),
             emitter_failed: AtomicBool::new(false),
-            win_lock: AtomicBool::new(false),
+            win_lock: Arc::new(AtomicBool::new(false)),
             wheel_level_cache: Arc::new(Mutex::new((None, false))),
             volume_poll_pending: Arc::new(AtomicBool::new(false)),
             engine,
@@ -558,6 +558,7 @@ impl InputRouter {
             on_state_change: Mutex::new(None),
         };
         router.sync_indicators();
+        router.schedule_volume_refresh(0);
         router
     }
 
@@ -586,7 +587,7 @@ impl InputRouter {
         let cache = self.wheel_level_cache.clone();
         let cfg = self.config.clone();
         let engine = self.engine.clone();
-        let win_lock = self.win_lock.load(Ordering::Relaxed);
+        let win_lock = self.win_lock.clone();
         thread::spawn(move || {
             if delay_ms > 0 {
                 thread::sleep(Duration::from_millis(delay_ms));
@@ -599,15 +600,26 @@ impl InputRouter {
                 }
                 if let Ok(c) = cfg.lock() {
                     let profile = c.current_wheel_profile();
-                    if wheel_level_source(&profile) == WheelLevelSource::SystemVolume {
-                        engine.set_indicators(Indicators {
-                            win_lock,
-                            wheel_color: profile.color,
-                            show_wheel: true,
-                            wheel_level: Some(pct),
-                            wheel_muted: muted,
-                        });
-                    }
+                    let is_vol = wheel_level_source(&profile) == WheelLevelSource::SystemVolume;
+                    let (wheel_level, wheel_muted) = if is_vol {
+                        (Some(pct), muted)
+                    } else {
+                        match wheel_level_source(&profile) {
+                            WheelLevelSource::KeyboardBrightness => {
+                                (Some(engine.current_brightness_percent()), false)
+                            }
+                            WheelLevelSource::ScreenBrightness => (read_screen_brightness(), false),
+                            _ => (None, false),
+                        }
+                    };
+                    engine.set_indicators(Indicators {
+                        win_lock: win_lock.load(Ordering::Relaxed),
+                        audio_muted: muted,
+                        wheel_color: profile.color,
+                        show_wheel: true,
+                        wheel_level,
+                        wheel_muted,
+                    });
                 }
             }
         });
@@ -619,6 +631,11 @@ impl InputRouter {
             .lock()
             .map(|c| c.current_wheel_profile())
             .unwrap_or_else(|_| default_wheel_profiles().remove(0));
+        let (cached_vol, audio_muted) = self
+            .wheel_level_cache
+            .lock()
+            .map(|g| *g)
+            .unwrap_or((None, false));
         let (wheel_level, wheel_muted) = match wheel_level_source(&profile) {
             WheelLevelSource::None => (None, false),
             WheelLevelSource::KeyboardBrightness => {
@@ -627,14 +644,12 @@ impl InputRouter {
             WheelLevelSource::ScreenBrightness => (read_screen_brightness(), false),
             WheelLevelSource::SystemVolume => {
                 self.schedule_volume_refresh(0);
-                self.wheel_level_cache
-                    .lock()
-                    .map(|g| *g)
-                    .unwrap_or((None, false))
+                (cached_vol, audio_muted)
             }
         };
         self.engine.set_indicators(Indicators {
             win_lock: self.win_lock.load(Ordering::Relaxed),
+            audio_muted,
             wheel_color: profile.color,
             show_wheel: true,
             wheel_level,
