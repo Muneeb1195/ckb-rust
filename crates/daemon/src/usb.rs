@@ -30,6 +30,7 @@ fn io(e: impl std::fmt::Display) -> TransportError {
 struct Drainer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    dispatch: Option<JoinHandle<()>>,
 }
 
 impl Drainer {
@@ -37,6 +38,9 @@ impl Drainer {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+        if let Some(dispatch) = self.dispatch.take() {
+            let _ = dispatch.join();
         }
     }
 }
@@ -143,6 +147,18 @@ fn start_drainer(
         ))
     })?;
 
+    let (tx, dispatch) = if let Some(cb) = on_input {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let dispatch = std::thread::spawn(move || {
+            while let Ok(pkt) = rx.recv() {
+                cb(&pkt);
+            }
+        });
+        (Some(tx), Some(dispatch))
+    } else {
+        (None, None)
+    };
+
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
     let thread = std::thread::spawn(move || {
@@ -151,8 +167,8 @@ fn start_drainer(
             match aux.read_interrupt(aux_ep, &mut buf, Duration::from_millis(200)) {
                 Ok(n) => {
                     if n > 0 {
-                        if let Some(cb) = &on_input {
-                            cb(&buf[..n]);
+                        if let Some(tx) = &tx {
+                            let _ = tx.send(buf[..n].to_vec());
                         }
                     }
                 }
@@ -165,6 +181,7 @@ fn start_drainer(
     Ok(Some(Drainer {
         stop,
         thread: Some(thread),
+        dispatch,
     }))
 }
 

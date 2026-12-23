@@ -641,6 +641,16 @@ impl EngineHandle {
         self.call(|ack| Command::BrightnessPercent(pct, Some(ack)))
     }
 
+    /// Queue a non-blocking, coalesced brightness update (used by the Control
+    /// Wheel and hardware buttons so rapid ticks never stall USB or `EP 0x83`).
+    pub fn set_brightness_percent_async(&self, pct: u8) {
+        let pct = pct.min(100);
+        if let Ok(mut b) = self.brightness_pct.lock() {
+            *b = pct;
+        }
+        let _ = self.tx.send(Command::BrightnessPercent(pct, None));
+    }
+
     pub fn current_brightness(&self) -> u8 {
         percent_to_level(self.current_brightness_percent())
     }
@@ -845,6 +855,8 @@ struct Worker<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> {
     last_frame: Option<Vec<u8>>,
     current: Arc<Mutex<String>>,
     brightness_pct: Arc<Mutex<u8>>,
+    pending_brightness: Option<u8>,
+    last_brightness_write: Instant,
     indicators: Arc<Mutex<Indicators>>,
     reactive: Arc<ReactiveState>,
     keymap: Option<&'static Keymap>,
@@ -1043,9 +1055,13 @@ impl<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> Worker<T, F> {
                 true
             }
             Command::BrightnessPercent(pct, ack) => {
-                let result = self.apply_brightness_pct(pct);
                 if let Some(ack) = ack {
+                    self.pending_brightness = None;
+                    let result = self.apply_brightness_pct(pct);
+                    self.last_brightness_write = Instant::now();
                     let _ = ack.send(result);
+                } else {
+                    self.pending_brightness = Some(pct.min(100));
                 }
                 true
             }
@@ -1126,6 +1142,14 @@ impl<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> Worker<T, F> {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break 'outer,
                     }
                     continue;
+                }
+            }
+
+            if let Some(pct) = self.pending_brightness {
+                if self.last_brightness_write.elapsed() >= Duration::from_millis(60) {
+                    self.pending_brightness = None;
+                    let _ = self.apply_brightness_pct(pct);
+                    self.last_brightness_write = Instant::now();
                 }
             }
 
@@ -1255,6 +1279,8 @@ where
         last_frame: None,
         current: current.clone(),
         brightness_pct: brightness_pct.clone(),
+        pending_brightness: None,
+        last_brightness_write: Instant::now() - Duration::from_secs(1),
         indicators: indicators.clone(),
         reactive: Arc::new(ReactiveState::new()),
         keymap,

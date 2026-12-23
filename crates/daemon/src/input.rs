@@ -550,7 +550,7 @@ impl InputRouter {
                 }
             }
         }
-        let Ok(mut file) = OpenOptions::new()
+        let Ok(file) = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
             .open(&path)
@@ -570,8 +570,28 @@ impl InputRouter {
         let router = self.clone();
         let handle = thread::spawn(move || {
             let mut buf = [0u8; 24];
+            let mut current = Some(file);
             while !stop_bg.load(Ordering::Relaxed) {
-                match file.read(&mut buf) {
+                let Some(ref mut f) = current else {
+                    thread::sleep(Duration::from_secs(1));
+                    if stop_bg.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Some(new_path) = find_keyboard_event() {
+                        if let Ok(nf) = OpenOptions::new()
+                            .read(true)
+                            .custom_flags(libc::O_NONBLOCK)
+                            .open(&new_path)
+                        {
+                            if unsafe { libc::ioctl(nf.as_raw_fd(), EVIOCGRAB, 1) } >= 0 {
+                                println!("input: re-grabbed {}", new_path.display());
+                                current = Some(nf);
+                            }
+                        }
+                    }
+                    continue;
+                };
+                match f.read(&mut buf) {
                     Ok(n) if n >= 24 => {
                         let type_ = u16::from_ne_bytes([buf[16], buf[17]]);
                         let code = u16::from_ne_bytes([buf[18], buf[19]]);
@@ -584,11 +604,18 @@ impl InputRouter {
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
                     }
-                    Err(_) => break,
+                    Err(_) => {
+                        unsafe {
+                            let _ = libc::ioctl(f.as_raw_fd(), EVIOCGRAB, 0);
+                        }
+                        current = None;
+                    }
                 }
             }
-            unsafe {
-                let _ = libc::ioctl(file.as_raw_fd(), EVIOCGRAB, 0);
+            if let Some(f) = current {
+                unsafe {
+                    let _ = libc::ioctl(f.as_raw_fd(), EVIOCGRAB, 0);
+                }
             }
         });
         Some(GrabGuard {
@@ -805,7 +832,7 @@ impl InputRouter {
                     50..=83 => 100,
                     _ => 0,
                 };
-                let _ = self.engine.brightness_percent(next);
+                self.engine.set_brightness_percent_async(next);
                 self.notify_state();
             }
             "lock" => {
@@ -880,7 +907,7 @@ impl InputRouter {
     fn step_brightness(&self, delta: i32) {
         let cur = i32::from(self.engine.current_brightness_percent());
         let next = (cur + delta).clamp(0, 100) as u8;
-        let _ = self.engine.brightness_percent(next);
+        self.engine.set_brightness_percent_async(next);
         self.notify_state();
     }
 
