@@ -211,6 +211,19 @@ impl Manager {
     }
 }
 
+async fn run_engine<R: Send + 'static>(
+    engine: EngineHandle,
+    f: impl FnOnce(EngineHandle) -> Result<R, String> + Send + 'static,
+) -> Result<R, zbus::fdo::Error> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f(engine));
+    });
+    rx.await
+        .map_err(|_| zbus::fdo::Error::Failed("engine worker dropped response".into()))?
+        .map_err(zbus::fdo::Error::Failed)
+}
+
 #[interface(name = "org.ckb.Daemon1")]
 impl Manager {
     /// Attached supported devices, as (id, name, protocol, capabilities).
@@ -259,8 +272,8 @@ impl Manager {
             ))
         })?;
         let name = parsed.name();
-        let engine = self.engine()?;
-        engine.set(parsed).map_err(zbus::fdo::Error::Failed)?;
+        let engine = self.engine()?.clone();
+        run_engine(engine, move |e| e.set(parsed)).await?;
         self.emit_state(&emitter).await;
         Ok(name)
     }
@@ -279,9 +292,8 @@ impl Manager {
                 "brightness {level} out of range (0-3)"
             )));
         }
-        self.engine()?
-            .brightness(level)
-            .map_err(zbus::fdo::Error::Failed)
+        let engine = self.engine()?.clone();
+        run_engine(engine, move |e| e.brightness(level)).await
     }
 
     /// Current brightness level (0-3).
@@ -302,10 +314,8 @@ impl Manager {
                 "brightness {pct}% out of range (0-100)"
             )));
         }
-        let engine = self.engine()?;
-        engine
-            .brightness_percent(pct)
-            .map_err(zbus::fdo::Error::Failed)?;
+        let engine = self.engine()?.clone();
+        run_engine(engine, move |e| e.brightness_percent(pct)).await?;
         self.emit_state(&emitter).await;
         Ok(())
     }
@@ -391,7 +401,8 @@ impl Manager {
     /// Device details for the active engine device:
     /// `(app version, bootloader version, poll-rate index)`.
     async fn device_details(&self) -> Result<(u32, u32, u8), zbus::fdo::Error> {
-        self.engine()?.identity().map_err(zbus::fdo::Error::Failed)
+        let engine = self.engine()?.clone();
+        run_engine(engine, |e| e.identity()).await
     }
 
     /// Set the polling rate in Hz (125, 250, 500, 1000, 2000, 4000 or 8000).
@@ -401,16 +412,17 @@ impl Manager {
                 "unsupported polling rate {hz} Hz (use 125, 250, 500, 1000, 2000, 4000 or 8000)"
             ))
         })?;
-        self.engine()?
-            .set_poll_rate(index)
-            .map(|_| ())
-            .map_err(zbus::fdo::Error::Failed)
+        let engine = self.engine()?.clone();
+        run_engine(engine, move |e| e.set_poll_rate(index).map(|_| ())).await
     }
 
     /// `(battery_percent, battery_status)` for wireless devices; `(0, 0)` otherwise.
     async fn battery_status(&self) -> (u8, u8) {
-        self.optional_engine()
-            .and_then(|e| e.battery().ok())
+        let Some(engine) = self.optional_engine().cloned() else {
+            return (0, 0);
+        };
+        run_engine(engine, |e| e.battery())
+            .await
             .unwrap_or((0, 0))
     }
 
@@ -435,10 +447,8 @@ impl Manager {
 
     /// Toggle mouse angle snapping.
     async fn set_angle_snap(&self, enabled: bool) -> Result<(), zbus::fdo::Error> {
-        self.engine()?
-            .set_angle_snap(enabled)
-            .map(|_| ())
-            .map_err(zbus::fdo::Error::Failed)
+        let engine = self.engine()?.clone();
+        run_engine(engine, move |e| e.set_angle_snap(enabled).map(|_| ())).await
     }
 
     /// JSON-encoded physical keymap and LED layout for the active device.
@@ -500,13 +510,14 @@ impl Manager {
                 profile.effect
             ))
         })?;
-        let engine = self.engine()?;
-        engine
-            .brightness(profile.brightness)
-            .map_err(zbus::fdo::Error::Failed)?;
-        engine
-            .set(parsed.clone())
-            .map_err(zbus::fdo::Error::Failed)?;
+        let engine = self.engine()?.clone();
+        let out = parsed.name();
+        let brightness = profile.brightness;
+        run_engine(engine, move |e| {
+            e.brightness(brightness)?;
+            e.set(parsed)
+        })
+        .await?;
         if let Some(cfg) = profile.bindings {
             match &self.router {
                 Some(router) => {
@@ -517,7 +528,6 @@ impl Manager {
                 }
             }
         }
-        let out = parsed.name();
         self.emit_state(&emitter).await;
         Ok(out)
     }

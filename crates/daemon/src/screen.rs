@@ -7,9 +7,9 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
@@ -79,10 +79,14 @@ async fn await_portal_response(
     .await
     .ok()?;
     let mut stream = proxy.receive_signal("Response").await.ok()?;
-    let msg = std::future::poll_fn(|cx| {
-        zbus::export::futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
-    })
-    .await?;
+    let msg = tokio::time::timeout(
+        Duration::from_secs(15),
+        std::future::poll_fn(|cx| {
+            zbus::export::futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
+        }),
+    )
+    .await
+    .ok()??;
     let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize().ok()?;
     if code == 0 {
         Some(results)
@@ -202,7 +206,7 @@ fn spawn_x11_capture() -> Option<Child> {
 pub struct ScreenSampler {
     grid: Arc<Mutex<Vec<Rgb>>>,
     stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    child_pid: Arc<AtomicU32>,
 }
 
 impl ScreenSampler {
@@ -211,17 +215,19 @@ impl ScreenSampler {
         Self {
             grid: Arc::new(Mutex::new(grid)),
             stop: Arc::new(AtomicBool::new(true)),
-            worker: None,
+            child_pid: Arc::new(AtomicU32::new(0)),
         }
     }
 
     pub fn start() -> Self {
         let grid = Arc::new(Mutex::new(vec![[0u8; 3]; GRID_W * GRID_H]));
         let stop = Arc::new(AtomicBool::new(false));
+        let child_pid = Arc::new(AtomicU32::new(0));
         let grid_bg = grid.clone();
         let stop_bg = stop.clone();
+        let pid_bg = child_pid.clone();
 
-        let worker = thread::spawn(move || {
+        thread::spawn(move || {
             let mut raw = vec![0u8; FRAME_BYTES];
             let mut smooth = vec![[0.0f32; 3]; GRID_W * GRID_H];
 
@@ -233,7 +239,9 @@ impl ScreenSampler {
                     thread::sleep(Duration::from_secs(2));
                     continue;
                 };
+                pid_bg.store(child.id(), Ordering::Relaxed);
                 let Some(mut stdout) = child.stdout.take() else {
+                    pid_bg.store(0, Ordering::Relaxed);
                     let _ = child.kill();
                     let _ = child.wait();
                     thread::sleep(Duration::from_secs(2));
@@ -262,6 +270,7 @@ impl ScreenSampler {
                     }
                 }
 
+                pid_bg.store(0, Ordering::Relaxed);
                 let _ = child.kill();
                 let _ = child.wait();
             }
@@ -270,7 +279,7 @@ impl ScreenSampler {
         Self {
             grid,
             stop,
-            worker: Some(worker),
+            child_pid,
         }
     }
 
@@ -285,8 +294,11 @@ impl ScreenSampler {
 impl Drop for ScreenSampler {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        let pid = self.child_pid.swap(0, Ordering::Relaxed);
+        if pid != 0 {
+            unsafe {
+                let _ = libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            }
         }
     }
 }

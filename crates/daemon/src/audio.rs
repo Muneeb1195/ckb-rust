@@ -6,9 +6,9 @@
 
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 pub const BANDS: usize = 16;
@@ -94,7 +94,7 @@ fn spawn_capture() -> Option<Child> {
 pub struct AudioSpectrum {
     bands: Arc<Mutex<[f32; BANDS]>>,
     stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    child_pid: Arc<AtomicU32>,
 }
 
 impl AudioSpectrum {
@@ -103,7 +103,7 @@ impl AudioSpectrum {
         Self {
             bands: Arc::new(Mutex::new(values)),
             stop: Arc::new(AtomicBool::new(true)),
-            worker: None,
+            child_pid: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -111,10 +111,12 @@ impl AudioSpectrum {
     pub fn start() -> Self {
         let bands = Arc::new(Mutex::new([0.0f32; BANDS]));
         let stop = Arc::new(AtomicBool::new(false));
+        let child_pid = Arc::new(AtomicU32::new(0));
         let bands_bg = bands.clone();
         let stop_bg = stop.clone();
+        let pid_bg = child_pid.clone();
 
-        let worker = thread::spawn(move || {
+        thread::spawn(move || {
             let mut smooth = [0.0f32; BANDS];
             let mut auto_gain = 0.25f32;
             let mut raw = vec![0u8; FRAME_SAMPLES * 4];
@@ -125,7 +127,9 @@ impl AudioSpectrum {
                     thread::sleep(Duration::from_secs(2));
                     continue;
                 };
+                pid_bg.store(child.id(), Ordering::Relaxed);
                 let Some(mut stdout) = child.stdout.take() else {
+                    pid_bg.store(0, Ordering::Relaxed);
                     let _ = child.kill();
                     let _ = child.wait();
                     thread::sleep(Duration::from_secs(2));
@@ -155,6 +159,7 @@ impl AudioSpectrum {
                     }
                 }
 
+                pid_bg.store(0, Ordering::Relaxed);
                 let _ = child.kill();
                 let _ = child.wait();
             }
@@ -163,7 +168,7 @@ impl AudioSpectrum {
         Self {
             bands,
             stop,
-            worker: Some(worker),
+            child_pid,
         }
     }
 
@@ -175,8 +180,11 @@ impl AudioSpectrum {
 impl Drop for AudioSpectrum {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        let pid = self.child_pid.swap(0, Ordering::Relaxed);
+        if pid != 0 {
+            unsafe {
+                let _ = libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            }
         }
     }
 }
