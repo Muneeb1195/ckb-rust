@@ -1,4 +1,4 @@
-//! Keys view: click any physical button on the keyboard to remap it.
+//! Keys view: sculpted keyboard canvas + sleek key inspector.
 
 use iced::widget::{button, canvas, column, container, pick_list, row, text, text_input, Space};
 use iced::{Alignment, Element, Length};
@@ -27,12 +27,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
         wheel_color: app.active_wheel_color(),
     })
     .width(Length::Fill)
-    .height(Length::Fixed(270.0));
+    .height(Length::Fixed(310.0));
 
     let hero = container(
         column![
             row![
-                text("Click any button to remap").size(13).color(theme::TEXT_MUTED),
+                text("Click any physical button to remap")
+                    .size(13)
+                    .font(theme::FONT_SEMIBOLD)
+                    .color(theme::TEXT_MUTED),
                 Space::with_width(Length::Fill),
                 text("LightEdge, logo & wheel ring are disabled")
                     .size(11)
@@ -57,9 +60,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
             ]
             .spacing(6),
         ]
-        .spacing(10),
+        .spacing(12),
     )
-    .padding(16)
+    .padding(18)
     .width(Length::Fill)
     .style(theme::card);
 
@@ -68,22 +71,25 @@ pub fn view(app: &App) -> Element<'_, Message> {
             container(
                 text(app.selected_bind_key.to_uppercase())
                     .size(12)
+                    .font(theme::FONT_BOLD)
                     .color(theme::TEXT_PRIMARY),
             )
-            .padding([5, 12])
+            .padding([6, 14])
             .style(theme::pill_container),
-            text("Action").size(12).color(theme::TEXT_MUTED),
+            text("Action").size(12.5).color(theme::TEXT_MUTED),
             pick_list(ActionKind::ALL, Some(app.bind_kind), Message::BindKindChanged)
-                .width(200)
-                .text_size(12),
+                .style(theme::pick_list_style)
+                .menu_style(theme::pick_list_menu_style)
+                .width(210)
+                .text_size(12.5),
             Space::with_width(Length::Fill),
-            button(text("Save").size(12))
+            button(text("Save").size(12).font(theme::FONT_SEMIBOLD))
                 .style(theme::primary_btn)
-                .padding([7, 16])
+                .padding([8, 18])
                 .on_press(Message::SaveBinding),
             button(text("Reset").size(12))
                 .style(theme::ghost_btn)
-                .padding([7, 12])
+                .padding([8, 14])
                 .on_press(Message::ResetBinding),
         ]
         .spacing(10)
@@ -94,10 +100,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let detail: Option<Element<'_, Message>> = match app.bind_kind {
         ActionKind::System => Some(
             row![
-                text("System Action").size(12).color(theme::TEXT_MUTED).width(120),
+                text("System Action").size(12.5).color(theme::TEXT_MUTED).width(130),
                 pick_list(SystemAction::ALL, Some(app.bind_system), Message::BindSystemChanged)
+                    .style(theme::pick_list_style)
+                    .menu_style(theme::pick_list_menu_style)
                     .width(260)
-                    .text_size(12),
+                    .text_size(12.5),
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -105,17 +113,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ),
         ActionKind::Key => Some(
             row![
-                text("Shortcut").size(12).color(theme::TEXT_MUTED).width(120),
+                text("Shortcut").size(12.5).color(theme::TEXT_MUTED).width(130),
                 button(
                     text(if app.capturing_key {
                         "Press any key…"
                     } else {
                         "Capture key"
                     })
-                    .size(12),
+                    .size(12)
+                    .font(theme::FONT_SEMIBOLD),
                 )
                 .style(theme::chip(app.capturing_key))
-                .padding([6, 14])
+                .padding([7, 14])
                 .on_press(Message::ToggleKeyCapture),
                 text(
                     app.bind_keycode
@@ -123,6 +132,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                         .unwrap_or_else(|| "None".into()),
                 )
                 .size(12)
+                .font(theme::FONT_MONO)
                 .color(theme::ACCENT),
             ]
             .spacing(12)
@@ -131,10 +141,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ),
         ActionKind::MouseButton => Some(
             row![
-                text("Mouse Button").size(12).color(theme::TEXT_MUTED).width(120),
+                text("Mouse Button").size(12.5).color(theme::TEXT_MUTED).width(130),
                 pick_list(MOUSE_OPTIONS, Some(app.bind_mouse), Message::BindMouseChanged)
-                    .width(200)
-                    .text_size(12),
+                    .style(theme::pick_list_style)
+                    .menu_style(theme::pick_list_menu_style)
+                    .width(210)
+                    .text_size(12.5),
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -142,14 +154,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ),
         ActionKind::MouseScroll => Some(
             row![
-                text("Direction").size(12).color(theme::TEXT_MUTED).width(120),
+                text("Direction").size(12.5).color(theme::TEXT_MUTED).width(130),
                 button(text("Scroll Up").size(12))
                     .style(theme::chip(app.bind_scroll >= 0))
-                    .padding([6, 14])
+                    .padding([7, 14])
                     .on_press(Message::BindScrollChanged(1)),
                 button(text("Scroll Down").size(12))
                     .style(theme::chip(app.bind_scroll < 0))
-                    .padding([6, 14])
+                    .padding([7, 14])
                     .on_press(Message::BindScrollChanged(-1)),
             ]
             .spacing(8)
@@ -158,12 +170,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ),
         ActionKind::Text => Some(
             row![
-                text("Text to type").size(12).color(theme::TEXT_MUTED).width(120),
+                text("Text to type").size(12.5).color(theme::TEXT_MUTED).width(130),
                 text_input("Type text…", &app.bind_text)
                     .on_input(Message::BindTextChanged)
-                    .width(340)
-                    .size(12)
-                    .padding([7, 10]),
+                    .style(theme::text_input_style)
+                    .width(360)
+                    .size(12.5)
+                    .padding([8, 12]),
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -171,12 +184,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ),
         ActionKind::Command => Some(
             row![
-                text("Shell command").size(12).color(theme::TEXT_MUTED).width(120),
+                text("Shell command").size(12.5).color(theme::TEXT_MUTED).width(130),
                 text_input("e.g. konsole", &app.bind_command)
                     .on_input(Message::BindCommandChanged)
-                    .width(340)
-                    .size(12)
-                    .padding([7, 10]),
+                    .style(theme::text_input_style)
+                    .font(theme::FONT_MONO)
+                    .width(360)
+                    .size(12.5)
+                    .padding([8, 12]),
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -186,10 +201,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
             let names: Vec<String> = app.profiles.iter().map(|p| p.name.clone()).collect();
             Some(
                 row![
-                    text("Profile").size(12).color(theme::TEXT_MUTED).width(120),
+                    text("Profile").size(12.5).color(theme::TEXT_MUTED).width(130),
                     pick_list(names, app.bind_profile.clone(), Message::BindProfileChanged)
+                        .style(theme::pick_list_style)
+                        .menu_style(theme::pick_list_menu_style)
                         .width(240)
-                        .text_size(12),
+                        .text_size(12.5),
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center)
@@ -198,12 +215,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
         }
         ActionKind::BrightnessStep => Some(
             row![
-                text("Step (%)").size(12).color(theme::TEXT_MUTED).width(120),
+                text("Step (%)").size(12.5).color(theme::TEXT_MUTED).width(130),
                 text_input("10", &app.bind_brightness_delta)
                     .on_input(Message::BindBrightnessDeltaChanged)
+                    .style(theme::text_input_style)
+                    .font(theme::FONT_MONO)
                     .width(100)
-                    .size(12)
-                    .padding([7, 10]),
+                    .size(12.5)
+                    .padding([8, 12]),
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -216,9 +235,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         form = form.push(d);
     }
 
-    let inspector = container(form).padding(18).width(Length::Fill).style(theme::card);
+    let inspector = container(form).padding(20).width(Length::Fill).style(theme::card);
 
-    // Active bindings summary strip
     let mut active_row = row![].spacing(8).align_y(Alignment::Center);
     if app.bindings.bindings.is_empty() {
         active_row = active_row.push(
@@ -229,7 +247,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     } else {
         for (k, act) in app.bindings.bindings.iter().take(10) {
             active_row = active_row.push(
-                button(text(format!("{}: {}", k.to_uppercase(), act.summary())).size(11))
+                button(text(format!("{}: {}", k.to_uppercase(), act.summary())).size(11.5))
                     .style(theme::chip(k == &app.selected_bind_key))
                     .padding([5, 10])
                     .on_press(Message::Keyboard(crate::keyboard::KeyboardEvent::BindSelect(
@@ -241,12 +259,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     let summary = container(
         column![
-            text("ACTIVE BINDINGS").size(10).color(theme::TEXT_DIM),
+            text("ACTIVE BINDINGS")
+                .size(10.5)
+                .font(theme::FONT_SEMIBOLD)
+                .color(theme::TEXT_DIM),
             active_row,
         ]
         .spacing(8),
     )
-    .padding(14)
+    .padding(16)
     .width(Length::Fill)
     .style(theme::recessed_card);
 
@@ -261,9 +282,9 @@ fn quick_chip<'a>(app: &App, id: &'static str, label: &'static str) -> Element<'
     } else {
         label.to_string()
     };
-    button(text(txt).size(11))
+    button(text(txt).size(11).font(theme::FONT_SEMIBOLD))
         .style(theme::chip(active))
-        .padding([4, 9])
+        .padding([5, 10])
         .on_press(Message::Keyboard(crate::keyboard::KeyboardEvent::BindSelect(
             id.into(),
         )))

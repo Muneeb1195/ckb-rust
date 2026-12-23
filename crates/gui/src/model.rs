@@ -85,6 +85,27 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb {
     [(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8]
 }
 
+/// Convert RGB (`0..=255`) into `(hue 0..=1, sat 0..=1, val 0..=1)`.
+pub fn rgb_to_hsv(rgb: Rgb) -> (f32, f32, f32) {
+    let r = f32::from(rgb[0]) / 255.0;
+    let g = f32::from(rgb[1]) / 255.0;
+    let b = f32::from(rgb[2]) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d < 1e-6 {
+        0.0
+    } else if (max - r).abs() < 1e-6 {
+        ((g - b) / d).rem_euclid(6.0) / 6.0
+    } else if (max - g).abs() < 1e-6 {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    let s = if max < 1e-6 { 0.0 } else { d / max };
+    (h, s, max)
+}
+
 pub fn mix_rgb(a: Rgb, b: Rgb, f: f32) -> Rgb {
     let f = f.clamp(0.0, 1.0);
     std::array::from_fn(|i| (f32::from(a[i]) * (1.0 - f) + f32::from(b[i]) * f).round() as u8)
@@ -157,6 +178,41 @@ impl EffectKind {
             Self::Thermal => "Thermal",
             Self::Load => "Load",
             Self::PerKey => "Per-Key",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::Off => "Hardware mode",
+            Self::Solid => "Static color",
+            Self::Rainbow => "Spectrum wave",
+            Self::Breathing => "Soft pulse",
+            Self::Wave => "Traveling glow",
+            Self::Gradient => "Two-tone blend",
+            Self::Pulse => "Sharp decay",
+            Self::Comet => "Sweeping tail",
+            Self::Visor => "Scanner beam",
+            Self::Raindrops => "Soft sparkles",
+            Self::Reactive => "Key flash",
+            Self::Ripple => "Radial wave",
+            Self::Audio => "Live spectrum",
+            Self::Screen => "Ambilight",
+            Self::Thermal => "CPU temp",
+            Self::Load => "CPU load",
+            Self::PerKey => "Paint keys",
+        }
+    }
+
+    pub fn accent(self, c1: Rgb) -> Rgb {
+        match self {
+            Self::Off => [70, 78, 96],
+            Self::Rainbow => [167, 139, 250],
+            Self::Screen => [0, 210, 255],
+            Self::Thermal => [255, 110, 64],
+            Self::Load => [52, 211, 153],
+            Self::Audio => [0, 229, 255],
+            Self::PerKey => [79, 140, 255],
+            _ => c1,
         }
     }
 

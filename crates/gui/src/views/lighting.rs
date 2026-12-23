@@ -1,60 +1,13 @@
-//! Lighting view: spacious keyboard hero + clean 2-column dock.
+//! Lighting view: shaded keyboard hero + visual effect gallery + 2D HSV picker.
 
 use iced::widget::{button, canvas, column, container, pick_list, row, slider, text, text_input, Space};
 use iced::{Alignment, Element, Length};
 
+use crate::color_picker::color_picker;
 use crate::keyboard::{KeyboardCanvas, KeyboardMode};
-use crate::model::{format_hex, BlendMode, EffectKind, Rgb, SWATCHES};
+use crate::model::{BlendMode, EffectKind};
 use crate::theme;
 use crate::{App, Message};
-
-fn color_picker_block<'a>(
-    label: &'static str,
-    color: Rgb,
-    hex_val: &'a str,
-    on_rgb: impl Fn(Rgb) -> Message + 'a + Copy,
-    on_hex: impl Fn(String) -> Message + 'a,
-) -> Element<'a, Message> {
-    let mut swatches = row![].spacing(6).align_y(Alignment::Center);
-    for &sw in SWATCHES {
-        let active = sw == color;
-        swatches = swatches.push(
-            button(Space::new(0, 0))
-                .width(20)
-                .height(20)
-                .style(theme::swatch_btn(sw, active))
-                .on_press(on_rgb(sw)),
-        );
-    }
-
-    column![
-        row![
-            text(label).size(12).color(theme::TEXT_MUTED),
-            Space::with_width(Length::Fill),
-            container(Space::new(14, 14)).style(theme::color_dot(color)),
-            text_input("#4f8cff", hex_val)
-                .on_input(on_hex)
-                .width(86)
-                .size(12)
-                .padding([5, 8]),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        swatches,
-        row![
-            text("R").size(11).color(theme::TEXT_DIM).width(14),
-            slider(0..=255, color[0], move |r| on_rgb([r, color[1], color[2]])),
-            text("G").size(11).color(theme::TEXT_DIM).width(14),
-            slider(0..=255, color[1], move |g| on_rgb([color[0], g, color[2]])),
-            text("B").size(11).color(theme::TEXT_DIM).width(14),
-            slider(0..=255, color[2], move |b| on_rgb([color[0], color[1], b])),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(8)
-    .into()
-}
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let kb_canvas = canvas(KeyboardCanvas {
@@ -75,29 +28,43 @@ pub fn view(app: &App) -> Element<'_, Message> {
         wheel_color: app.active_wheel_color(),
     })
     .width(Length::Fill)
-    .height(Length::Fixed(270.0));
+    .height(Length::Fixed(310.0));
 
     let hero = container(
         column![
             row![
-                text(app.effect_kind.label()).size(14).color(theme::TEXT_PRIMARY),
-                text(format!("{}%", app.brightness_pct))
+                container(Space::new(10, 10))
+                    .style(theme::color_dot(app.effect_kind.accent(app.color1))),
+                text(app.effect_kind.label())
+                    .size(14)
+                    .font(theme::FONT_SEMIBOLD)
+                    .color(theme::TEXT_PRIMARY),
+                text(app.effect_kind.subtitle())
                     .size(12)
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_DIM),
                 Space::with_width(Length::Fill),
                 button(
-                    text(if app.brush_enabled { "Brush: ON" } else { "Select" })
-                        .size(12),
+                    text(if app.brush_enabled {
+                        "Brush Mode"
+                    } else {
+                        "Select Mode"
+                    })
+                    .size(11.5)
+                    .font(theme::FONT_SEMIBOLD),
                 )
                 .style(theme::chip(app.brush_enabled))
-                .padding([5, 11])
+                .padding([5, 12])
                 .on_press(Message::ToggleBrush),
                 if !app.selected_keys.is_empty() {
                     Element::from(
-                        button(text(format!("Paint {} keys", app.selected_keys.len())).size(12))
-                            .style(theme::primary_btn)
-                            .padding([5, 12])
-                            .on_press(Message::PaintSelectedKeys),
+                        button(
+                            text(format!("Paint {} keys", app.selected_keys.len()))
+                                .size(11.5)
+                                .font(theme::FONT_SEMIBOLD),
+                        )
+                        .style(theme::primary_btn)
+                        .padding([5, 12])
+                        .on_press(Message::PaintSelectedKeys),
                     )
                 } else {
                     Space::new(0, 0).into()
@@ -107,51 +74,73 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
             Element::from(kb_canvas).map(Message::Keyboard),
         ]
-        .spacing(10),
+        .spacing(12),
     )
-    .padding(16)
+    .padding(18)
     .width(Length::Fill)
     .style(theme::card);
 
-    // Compact Effect Picker grid (3 rows x 6 pills)
-    let mut effect_rows = column![].spacing(6);
-    for chunk in EffectKind::ALL.chunks(5) {
-        let mut r = row![].spacing(6);
+    // Visual Effect Gallery (3 columns)
+    let mut effect_rows = column![].spacing(8);
+    for chunk in EffectKind::ALL.chunks(3) {
+        let mut r = row![].spacing(8);
         for &kind in chunk {
             let active = kind == app.effect_kind;
+            let dot_color = kind.accent(app.color1);
             r = r.push(
-                button(text(kind.label()).size(12))
-                    .width(Length::Fill)
-                    .padding([8, 8])
-                    .style(theme::chip(active))
-                    .on_press(Message::SelectEffect(kind)),
+                button(
+                    row![
+                        container(Space::new(10, 10)).style(theme::color_dot(dot_color)),
+                        column![
+                            text(kind.label())
+                                .size(12.5)
+                                .font(theme::FONT_SEMIBOLD)
+                                .color(if active {
+                                    theme::TEXT_PRIMARY
+                                } else {
+                                    iced::Color::from_rgb(0.82, 0.87, 0.94)
+                                }),
+                            text(kind.subtitle()).size(10.5).color(theme::TEXT_DIM),
+                        ]
+                        .spacing(1),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::FillPortion(1))
+                .padding([10, 12])
+                .style(theme::effect_card(active))
+                .on_press(Message::SelectEffect(kind)),
             );
+        }
+        for _ in chunk.len()..3 {
+            r = r.push(Space::with_width(Length::FillPortion(1)));
         }
         effect_rows = effect_rows.push(r);
     }
 
     let layers_header = row![
-        text("Layers").size(13).color(theme::TEXT_PRIMARY),
+        text("LAYERS").size(10.5).font(theme::FONT_SEMIBOLD).color(theme::TEXT_DIM),
         Space::with_width(Length::Fill),
-        button(text("+ Add layer").size(12))
+        button(text("+ Add layer").size(11.5))
             .style(theme::ghost_btn)
-            .padding([4, 10])
+            .padding([5, 11])
             .on_press(Message::AddLayer),
-        button(text(if app.show_layers { "Hide" } else { "Show" }).size(12))
+        button(text(if app.show_layers { "Hide" } else { "Show" }).size(11.5))
             .style(theme::chip(app.show_layers))
-            .padding([4, 10])
+            .padding([5, 11])
             .on_press(Message::ToggleLayers),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
 
     let mut left_col = column![
-        text("EFFECT").size(10).color(theme::TEXT_DIM),
+        text("EFFECTS").size(10.5).font(theme::FONT_SEMIBOLD).color(theme::TEXT_DIM),
         effect_rows,
         Space::with_height(8),
         layers_header,
     ]
-    .spacing(10);
+    .spacing(12);
 
     if app.show_layers || !app.layers.is_empty() {
         let mut layer_list = column![].spacing(8);
@@ -162,29 +151,36 @@ pub fn view(app: &App) -> Element<'_, Message> {
                         pick_list(EffectKind::ALL, Some(layer.kind), move |k| {
                             Message::LayerEffect(idx, k)
                         })
-                        .width(110)
+                        .style(theme::pick_list_style)
+                        .menu_style(theme::pick_list_menu_style)
+                        .width(114)
                         .text_size(12),
                         pick_list(BlendMode::ALL, Some(layer.blend), move |b| {
                             Message::LayerBlend(idx, b)
                         })
-                        .width(90)
+                        .style(theme::pick_list_style)
+                        .menu_style(theme::pick_list_menu_style)
+                        .width(92)
                         .text_size(12),
                         slider(0..=100, layer.opacity, move |o| Message::LayerOpacity(idx, o))
-                            .width(75),
+                            .style(theme::slider_style)
+                            .width(80),
                         text_input("@wasd", &layer.mask)
                             .on_input(move |m| Message::LayerMask(idx, m))
-                            .width(80)
-                            .size(11)
-                            .padding([4, 6]),
+                            .style(theme::text_input_style)
+                            .font(theme::FONT_MONO)
+                            .width(84)
+                            .size(11.5)
+                            .padding([5, 8]),
                         button(text("×").size(13))
                             .style(theme::danger_btn)
-                            .padding([3, 8])
+                            .padding([4, 9])
                             .on_press(Message::RemoveLayer(idx)),
                     ]
-                    .spacing(6)
+                    .spacing(8)
                     .align_y(Alignment::Center),
                 )
-                .padding(8)
+                .padding(10)
                 .style(theme::recessed_card),
             );
         }
@@ -192,13 +188,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         if !app.layers.is_empty() {
             left_col = left_col.push(
                 row![
-                    button(text("Apply Mix").size(12))
+                    button(text("Apply Mix").size(12).font(theme::FONT_SEMIBOLD))
                         .style(theme::primary_btn)
-                        .padding([6, 14])
+                        .padding([7, 16])
                         .on_press(Message::ApplyLayers),
                     button(text("Clear").size(12))
                         .style(theme::ghost_btn)
-                        .padding([6, 12])
+                        .padding([7, 12])
                         .on_press(Message::ClearLayers),
                 ]
                 .spacing(8),
@@ -207,25 +203,27 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
 
     let left_card = container(left_col)
-        .padding(18)
+        .padding(20)
         .width(Length::FillPortion(6))
         .style(theme::card);
 
-    // Contextual right-hand Inspector
+    // Right Inspector: styled sliders + real 2D HSV Color Picker
     let mut insp = column![
-        text("CONTROLS").size(10).color(theme::TEXT_DIM),
+        text("CONTROLS").size(10.5).font(theme::FONT_SEMIBOLD).color(theme::TEXT_DIM),
         column![
             row![
-                text("Brightness").size(12).color(theme::TEXT_MUTED),
+                text("Brightness").size(12.5).font(theme::FONT_SEMIBOLD).color(theme::TEXT_MUTED),
                 Space::with_width(Length::Fill),
                 text(format!("{}%", app.brightness_pct))
-                    .size(12)
+                    .size(12.5)
+                    .font(theme::FONT_MONO)
                     .color(theme::TEXT_PRIMARY),
             ],
             slider(0..=100, app.brightness_pct, Message::BrightnessChanged)
+                .style(theme::slider_style)
                 .on_release(Message::BrightnessCommit),
         ]
-        .spacing(6),
+        .spacing(8),
     ]
     .spacing(16);
 
@@ -233,87 +231,100 @@ pub fn view(app: &App) -> Element<'_, Message> {
         insp = insp.push(
             column![
                 row![
-                    text("Speed").size(12).color(theme::TEXT_MUTED),
+                    text("Speed").size(12.5).font(theme::FONT_SEMIBOLD).color(theme::TEXT_MUTED),
                     Space::with_width(Length::Fill),
                     text(format!("{:.2}×", app.speed))
-                        .size(12)
+                        .size(12.5)
+                        .font(theme::FONT_MONO)
                         .color(theme::TEXT_PRIMARY),
                 ],
                 slider(0.05..=3.0, app.speed, Message::SpeedChanged)
                     .step(0.05_f32)
+                    .style(theme::slider_style)
                     .on_release(Message::ApplyCurrentEffect),
             ]
-            .spacing(6),
+            .spacing(8),
         );
     }
 
     if app.effect_kind.uses_c1() {
-        insp = insp.push(color_picker_block(
-            if app.effect_kind == EffectKind::PerKey {
-                "Brush color"
-            } else {
-                "Primary color"
-            },
-            app.color1,
-            &app.color1_hex,
-            Message::SetColor1,
-            Message::SetColor1Hex,
-        ));
-    }
+        if app.effect_kind.uses_c2() {
+            insp = insp.push(
+                row![
+                    button(text("Primary").size(11.5).font(theme::FONT_SEMIBOLD))
+                        .width(Length::Fill)
+                        .padding([6, 10])
+                        .style(theme::chip(app.active_color_slot == 0))
+                        .on_press(Message::SelectColorSlot(0)),
+                    button(text("Secondary").size(11.5).font(theme::FONT_SEMIBOLD))
+                        .width(Length::Fill)
+                        .padding([6, 10])
+                        .style(theme::chip(app.active_color_slot == 1))
+                        .on_press(Message::SelectColorSlot(1)),
+                ]
+                .spacing(6),
+            );
+        }
 
-    if app.effect_kind.uses_c2() {
-        insp = insp.push(color_picker_block(
-            "Secondary color",
-            app.color2,
-            &app.color2_hex,
-            Message::SetColor2,
-            Message::SetColor2Hex,
-        ));
+        let picker_el = if app.effect_kind.uses_c2() && app.active_color_slot == 1 {
+            color_picker(
+                app.color2,
+                &app.color2_hex,
+                148.0,
+                Message::SetColor2,
+                Message::SetColor2Hex,
+            )
+        } else {
+            color_picker(
+                app.color1,
+                &app.color1_hex,
+                148.0,
+                Message::SetColor1,
+                Message::SetColor1Hex,
+            )
+        };
+        insp = insp.push(picker_el);
     }
 
     if app.effect_kind == EffectKind::PerKey {
         insp = insp.push(
             column![
-                text("Quick zones").size(12).color(theme::TEXT_MUTED),
+                text("QUICK ZONES").size(10.5).font(theme::FONT_SEMIBOLD).color(theme::TEXT_DIM),
                 row![
-                    button(text("WASD").size(11)).style(theme::chip(false)).padding([4, 9]).on_press(Message::PaintZone("@wasd")),
-                    button(text("Mods").size(11)).style(theme::chip(false)).padding([4, 9]).on_press(Message::PaintZone("@modifiers")),
-                    button(text("Func").size(11)).style(theme::chip(false)).padding([4, 9]).on_press(Message::PaintZone("@function")),
-                    button(text("Num").size(11)).style(theme::chip(false)).padding([4, 9]).on_press(Message::PaintZone("@numpad")),
-                    button(text("Edge").size(11)).style(theme::chip(false)).padding([4, 9]).on_press(Message::PaintZone("@edge")),
-                    button(text("All").size(11)).style(theme::chip(false)).padding([4, 9]).on_press(Message::PaintZone("all")),
+                    button(text("WASD").size(11)).style(theme::chip(false)).padding([5, 9]).on_press(Message::PaintZone("@wasd")),
+                    button(text("Mods").size(11)).style(theme::chip(false)).padding([5, 9]).on_press(Message::PaintZone("@modifiers")),
+                    button(text("Func").size(11)).style(theme::chip(false)).padding([5, 9]).on_press(Message::PaintZone("@function")),
+                    button(text("Num").size(11)).style(theme::chip(false)).padding([5, 9]).on_press(Message::PaintZone("@numpad")),
+                    button(text("Edge").size(11)).style(theme::chip(false)).padding([5, 9]).on_press(Message::PaintZone("@edge")),
+                    button(text("All").size(11)).style(theme::chip(false)).padding([5, 9]).on_press(Message::PaintZone("all")),
                 ]
                 .spacing(6),
                 row![
-                    button(text("Apply Per-Key").size(12))
+                    button(text("Apply Per-Key").size(12).font(theme::FONT_SEMIBOLD))
                         .style(theme::primary_btn)
-                        .padding([6, 14])
+                        .padding([8, 16])
                         .on_press(Message::ApplyCurrentEffect),
-                    button(text("Clear Keys").size(12))
+                    button(text("Clear").size(12))
                         .style(theme::ghost_btn)
-                        .padding([6, 12])
+                        .padding([8, 12])
                         .on_press(Message::ClearPerKey),
                 ]
                 .spacing(8),
             ]
-            .spacing(8),
+            .spacing(10),
         );
     } else if app.effect_kind.uses_c1() || app.effect_kind.uses_c2() {
         insp = insp.push(
-            row![
-                text(format_hex(app.color1)).size(11).color(theme::TEXT_DIM),
-                Space::with_width(Length::Fill),
-                button(text("Apply").size(12))
-                    .style(theme::primary_btn)
-                    .padding([6, 16])
-                    .on_press(Message::ApplyCurrentEffect),
-            ]
-            .align_y(Alignment::Center),
+            button(text("Apply Effect").size(12.5).font(theme::FONT_SEMIBOLD))
+                .width(Length::Fill)
+                .style(theme::primary_btn)
+                .padding([9, 16])
+                .on_press(Message::ApplyCurrentEffect),
         );
     }
 
     let right_card = container(insp)
-        .padding(18)
+        .padding(20)
         .width(Length::FillPortion(4))
         .style(theme::card);
 

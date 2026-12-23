@@ -287,21 +287,37 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
         let mut frame = Frame::new(renderer, bounds.size());
         let (ox, oy, scale) = self.layout_rect(bounds);
 
-        // Subtle chassis plate behind the keymap.
-        let chassis = Path::rounded_rectangle(
-            Point::new(ox - 12.0, oy - 12.0),
+        // Outer anodized chassis bezel + recessed deck.
+        let outer = Path::rounded_rectangle(
+            Point::new(ox - 16.0, oy - 16.0),
             Size::new(
-                self.keymap.width * scale + 24.0,
-                self.keymap.height * scale + 24.0,
+                self.keymap.width * scale + 32.0,
+                self.keymap.height * scale + 32.0,
             ),
-            16.0.into(),
+            20.0.into(),
         );
-        frame.fill(&chassis, Color::from_rgb(0.055, 0.064, 0.088));
+        frame.fill(&outer, Color::from_rgb(0.068, 0.080, 0.112));
         frame.stroke(
-            &chassis,
+            &outer,
+            Stroke::default()
+                .with_width(1.2)
+                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.09)),
+        );
+
+        let deck = Path::rounded_rectangle(
+            Point::new(ox - 9.0, oy - 9.0),
+            Size::new(
+                self.keymap.width * scale + 18.0,
+                self.keymap.height * scale + 18.0,
+            ),
+            14.0.into(),
+        );
+        frame.fill(&deck, Color::from_rgb(0.036, 0.043, 0.060));
+        frame.stroke(
+            &deck,
             Stroke::default()
                 .with_width(1.0)
-                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.07)),
+                .with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.6)),
         );
 
         for k in &self.keymap.keys {
@@ -320,94 +336,146 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
             } else if k.zone == "edge" {
                 3.0.into()
             } else {
-                5.5.into()
+                6.0.into()
             };
 
             let rgb = self.preview_color(k);
             let mut fill_color = rgb_to_iced(rgb);
             if is_non_bind {
-                fill_color.a = 0.20;
+                fill_color.a = 0.16;
             }
 
             let path = Path::rounded_rectangle(rect.position(), rect.size(), radius);
 
-            // Soft outer glow on brightly lit keys in Lighting mode.
+            // Soft LED underglow on lit keys in Lighting mode.
             let lum = (f32::from(rgb[0]) + f32::from(rgb[1]) + f32::from(rgb[2])) / 765.0;
-            if self.mode == KeyboardMode::Lighting && lum > 0.22 && k.zone != "edge" {
-                let glow_rect = Rectangle::new(
-                    Point::new(rect.x - 1.5, rect.y - 1.5),
-                    Size::new(rect.width + 3.0, rect.height + 3.0),
-                );
+            if self.mode == KeyboardMode::Lighting && lum > 0.18 && k.zone != "edge" {
                 let mut gc = fill_color;
-                gc.a = (lum * 0.22).min(0.24);
-                frame.fill(&Path::rounded_rectangle(glow_rect.position(), glow_rect.size(), radius), gc);
+                gc.a = (lum * 0.28).min(0.30);
+                frame.fill(
+                    &Path::rounded_rectangle(
+                        Point::new(rect.x - 2.0, rect.y - 2.0),
+                        Size::new(rect.width + 4.0, rect.height + 4.0),
+                        radius,
+                    ),
+                    gc,
+                );
             }
 
-            // Keycap body (slightly darkened tint so label stays readable).
             if self.mode == KeyboardMode::Lighting && !is_non_bind {
-                let cap_bg = Color {
-                    r: (fill_color.r * 0.38 + 0.06).min(1.0),
-                    g: (fill_color.g * 0.38 + 0.07).min(1.0),
-                    b: (fill_color.b * 0.38 + 0.10).min(1.0),
-                    a: 1.0,
-                };
-                frame.fill(&path, cap_bg);
-                let rim = Stroke::default()
-                    .with_width(if is_selected { 2.0 } else { 1.15 })
-                    .with_color(if is_selected {
-                        theme::ACCENT
-                    } else if is_hovered {
-                        Color::from_rgba(1.0, 1.0, 1.0, 0.72)
-                    } else {
-                        fill_color
-                    });
-                frame.stroke(&path, rim);
-            } else {
-                frame.fill(
-                    &path,
-                    if is_selected {
-                        Color::from_rgb(0.16, 0.26, 0.45)
-                    } else if is_hovered && !is_non_bind {
-                        Color::from_rgb(0.15, 0.19, 0.27)
-                    } else {
-                        fill_color
-                    },
-                );
-                let stroke_color = if is_selected {
-                    theme::ACCENT
-                } else if is_hovered && !is_non_bind {
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.45)
-                } else if is_non_bind {
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.05)
+                if k.zone == "edge" {
+                    frame.fill(&path, fill_color);
                 } else {
-                    Color::from_rgba(1.0, 1.0, 1.0, 0.11)
+                    // Keycap skirt (darker base) + inset top dish for realistic depth.
+                    let base_bg = Color {
+                        r: (fill_color.r * 0.22 + 0.045).min(1.0),
+                        g: (fill_color.g * 0.22 + 0.052).min(1.0),
+                        b: (fill_color.b * 0.22 + 0.072).min(1.0),
+                        a: 1.0,
+                    };
+                    frame.fill(&path, base_bg);
+
+                    let inset = (scale * 0.055).clamp(1.2, 2.4);
+                    let top_path = Path::rounded_rectangle(
+                        Point::new(rect.x + inset, rect.y + inset * 0.7),
+                        Size::new(
+                            (rect.width - inset * 2.0).max(1.0),
+                            (rect.height - inset * 2.1).max(1.0),
+                        ),
+                        (radius.top_left - 1.0).max(1.5).into(),
+                    );
+                    let top_bg = Color {
+                        r: (fill_color.r * 0.36 + 0.075).min(1.0),
+                        g: (fill_color.g * 0.36 + 0.086).min(1.0),
+                        b: (fill_color.b * 0.36 + 0.115).min(1.0),
+                        a: 1.0,
+                    };
+                    frame.fill(&top_path, top_bg);
+                    frame.stroke(
+                        &path,
+                        Stroke::default()
+                            .with_width(if is_selected { 2.0 } else { 1.1 })
+                            .with_color(if is_selected {
+                                theme::ACCENT
+                            } else if is_hovered {
+                                Color::from_rgba(1.0, 1.0, 1.0, 0.85)
+                            } else {
+                                Color {
+                                    a: 0.72,
+                                    ..fill_color
+                                }
+                            }),
+                    );
+                }
+            } else {
+                // Keys mode: calm dark sculpted keycaps with crisp selection state.
+                let body = if is_selected {
+                    Color::from_rgb(0.15, 0.26, 0.48)
+                } else if is_hovered && !is_non_bind {
+                    Color::from_rgb(0.14, 0.18, 0.26)
+                } else if is_non_bind {
+                    Color::from_rgba(0.08, 0.10, 0.14, 0.45)
+                } else {
+                    Color::from_rgb(0.082, 0.098, 0.137)
                 };
+                frame.fill(&path, body);
+
+                if !is_non_bind && rect.width > 10.0 && rect.height > 10.0 {
+                    let inset = (scale * 0.055).clamp(1.2, 2.2);
+                    let top_path = Path::rounded_rectangle(
+                        Point::new(rect.x + inset, rect.y + inset * 0.65),
+                        Size::new(
+                            (rect.width - inset * 2.0).max(1.0),
+                            (rect.height - inset * 2.0).max(1.0),
+                        ),
+                        4.5.into(),
+                    );
+                    frame.fill(
+                        &top_path,
+                        if is_selected {
+                            Color::from_rgb(0.20, 0.34, 0.60)
+                        } else if is_hovered {
+                            Color::from_rgb(0.18, 0.23, 0.33)
+                        } else {
+                            Color::from_rgb(0.114, 0.137, 0.192)
+                        },
+                    );
+                }
                 frame.stroke(
                     &path,
                     Stroke::default()
-                        .with_width(if is_selected { 2.0 } else { 1.0 })
-                        .with_color(stroke_color),
+                        .with_width(if is_selected { 1.8 } else { 1.0 })
+                        .with_color(if is_selected {
+                            theme::ACCENT
+                        } else if is_hovered && !is_non_bind {
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.50)
+                        } else if is_non_bind {
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.04)
+                        } else {
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.10)
+                        }),
                 );
             }
 
             if !k.label.is_empty() && !is_non_bind {
-                let font_size = (scale * 0.28).clamp(7.0, 11.5);
+                let font_size = (scale * 0.27).clamp(7.5, 11.5);
                 let label_color = if self.mode == KeyboardMode::Lighting {
                     Color {
-                        r: (fill_color.r * 0.5 + 0.5).min(1.0),
-                        g: (fill_color.g * 0.5 + 0.5).min(1.0),
-                        b: (fill_color.b * 0.5 + 0.5).min(1.0),
-                        a: 0.95,
+                        r: (fill_color.r * 0.45 + 0.55).min(1.0),
+                        g: (fill_color.g * 0.45 + 0.55).min(1.0),
+                        b: (fill_color.b * 0.45 + 0.55).min(1.0),
+                        a: 0.96,
                     }
                 } else if is_selected {
                     Color::WHITE
                 } else {
-                    Color::from_rgb(0.80, 0.85, 0.92)
+                    Color::from_rgb(0.84, 0.89, 0.95)
                 };
                 frame.fill_text(Text {
                     content: k.label.clone(),
-                    position: Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5),
+                    position: Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.47),
                     color: label_color,
+                    font: theme::FONT_SEMIBOLD,
                     size: font_size.into(),
                     horizontal_alignment: alignment::Horizontal::Center,
                     vertical_alignment: alignment::Vertical::Center,
@@ -416,7 +484,7 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
             }
 
             if is_bound {
-                let dot = Path::circle(Point::new(rect.x + rect.width - 5.0, rect.y + 5.0), 3.0);
+                let dot = Path::circle(Point::new(rect.x + rect.width - 5.5, rect.y + 5.5), 3.0);
                 frame.fill(&dot, theme::EMERALD);
             }
         }

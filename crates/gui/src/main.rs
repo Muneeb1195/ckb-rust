@@ -1,5 +1,6 @@
 //! ckb-rust-gui: minimalist native Rust (`iced`) frontend for `ckb-rust-daemon`.
 
+mod color_picker;
 mod dbus;
 mod keyboard;
 mod model;
@@ -54,6 +55,7 @@ pub enum Message {
     SetColor1Hex(String),
     SetColor2(Rgb),
     SetColor2Hex(String),
+    SelectColorSlot(u8),
     ToggleBrush,
     PaintSelectedKeys,
     PaintZone(&'static str),
@@ -91,6 +93,7 @@ pub enum Message {
     WheelResetProfiles,
     WheelEditName(usize, String),
     WheelEditColor(usize, Rgb),
+    WheelEditColorHex(usize, String),
     WheelEditCw(usize, Action),
     WheelEditCcw(usize, Action),
     WheelSaveProfiles,
@@ -121,6 +124,7 @@ pub struct App {
     pub color1_hex: String,
     pub color2: Rgb,
     pub color2_hex: String,
+    pub active_color_slot: u8,
     pub speed: f32,
     pub brightness_pct: u8,
     pub anim_time: f32,
@@ -145,6 +149,7 @@ pub struct App {
     pub capturing_key: bool,
 
     pub editing_wheel_idx: usize,
+    pub wheel_color_hex: String,
 
     pub profiles: Vec<ProfileDto>,
     pub profile_name_input: String,
@@ -173,6 +178,7 @@ impl App {
             color1_hex: "#4f8cff".into(),
             color2: [0xff, 0x4d, 0x8d],
             color2_hex: "#ff4d8d".into(),
+            active_color_slot: 0,
             speed: 0.2,
             brightness_pct: 100,
             anim_time: 0.0,
@@ -195,6 +201,7 @@ impl App {
             bind_keycode: None,
             capturing_key: false,
             editing_wheel_idx: 0,
+            wheel_color_hex: "#00d2ff".into(),
             profiles: Vec::new(),
             profile_name_input: String::new(),
             app_ver: 0,
@@ -591,6 +598,10 @@ impl App {
                 }
                 Task::none()
             }
+            Message::SelectColorSlot(slot) => {
+                self.active_color_slot = slot;
+                Task::none()
+            }
             Message::ToggleBrush => {
                 self.brush_enabled = !self.brush_enabled;
                 if self.brush_enabled {
@@ -748,6 +759,9 @@ impl App {
             // Wheel
             Message::WheelSelectEdit(idx) => {
                 self.editing_wheel_idx = idx;
+                if let Some(p) = self.bindings.wheel_profiles.get(idx) {
+                    self.wheel_color_hex = format_hex(p.color);
+                }
                 Task::none()
             }
             Message::WheelToggleEnabled(idx, v) => {
@@ -798,7 +812,17 @@ impl App {
             Message::WheelEditColor(idx, c) => {
                 if let Some(p) = self.bindings.wheel_profiles.get_mut(idx) {
                     p.color = c;
+                    self.wheel_color_hex = format_hex(c);
                 }
+                Task::none()
+            }
+            Message::WheelEditColorHex(idx, s) => {
+                if let Some(rgb) = parse_hex(&s) {
+                    if let Some(p) = self.bindings.wheel_profiles.get_mut(idx) {
+                        p.color = rgb;
+                    }
+                }
+                self.wheel_color_hex = s;
                 Task::none()
             }
             Message::WheelEditCw(idx, a) => {
@@ -898,7 +922,7 @@ impl App {
             .iter()
             .find(|d| d.id == self.active_device)
             .or_else(|| self.devices.first())
-            .map(|d| d.name.as_str())
+            .map(|d| d.name.split('(').next().unwrap_or(&d.name).trim())
             .unwrap_or("Offline");
 
         let tabs = container(
@@ -928,8 +952,18 @@ impl App {
                     } else {
                         [0xef, 0x44, 0x44]
                     })),
-                    text("ckb-rust").size(15).color(theme::TEXT_PRIMARY),
-                    text(dev_badge).size(11).color(theme::TEXT_DIM),
+                    text("ckb-rust")
+                        .size(15.5)
+                        .font(theme::FONT_BOLD)
+                        .color(theme::TEXT_PRIMARY),
+                    container(
+                        text(dev_badge)
+                            .size(11)
+                            .font(theme::FONT_SEMIBOLD)
+                            .color(theme::TEXT_MUTED),
+                    )
+                    .padding([3, 9])
+                    .style(theme::pill_container),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -996,10 +1030,15 @@ impl App {
             );
         }
 
-        column![header, scrollable(page).height(Length::Fill)]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        column![
+            header,
+            scrollable(page)
+                .style(theme::scrollable_style)
+                .height(Length::Fill),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -1025,8 +1064,8 @@ impl App {
 }
 
 fn nav_btn(label: &'static str, tab: Tab, active_tab: Tab) -> Element<'static, Message> {
-    button(text(label).size(12))
-        .padding([6, 14])
+    button(text(label).size(12).font(theme::FONT_SEMIBOLD))
+        .padding([6, 15])
         .style(theme::nav_pill(tab == active_tab))
         .on_press(Message::SwitchTab(tab))
         .into()
@@ -1036,6 +1075,6 @@ fn main() -> iced::Result {
     iced::application("ckb-rust", App::update, App::view)
         .subscription(App::subscription)
         .theme(App::theme)
-        .window_size(Size::new(1040.0, 740.0))
+        .window_size(Size::new(1120.0, 780.0))
         .run_with(App::new)
 }
