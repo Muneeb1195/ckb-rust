@@ -1,0 +1,12 @@
+[package]
+name = "ckb-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Always-on Corsair device driver: USB/HID IO, effect engine, D-Bus API"
+
+[dependencies]
+ckb-devices = { path = "../devices" }
+rusb = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+zbus = { version = "5" }

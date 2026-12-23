@@ -1,0 +1,36 @@
+# Corsair device table.
+#
+# One entry per USB interface, keyed by vid/pid. This file is compiled in via
+# include_str! and parsed at first use. Device support is data, not code:
+# adding a device should only require a new entry here.
+#
+# protocol:   nxp | legacy | bragi
+# capabilities: per_key_rgb, zone_rgb, hardware_profiles, polling_rate, dpi,
+#               media_keys, wheel, onboard_macros, battery
+#
+# Source: ckb-next master (e22eaf2f), src/daemon/usb.h and keymap/led tables.
+
+# K100 RGB family - Bragi protocol, 193 LEDs (per-key plus edge/topbar).
+[[device]]
+name = "K100 RGB (Optical-Mechanical)"
+vid = 0x1b1c
+pid = 0x1bc5
+protocol = "bragi"
+leds = 193
+capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys", "wheel", "onboard_macros"]
+
+[[device]]
+name = "K100 RGB (Optical)"
+vid = 0x1b1c
+pid = 0x1b7c
+protocol = "bragi"
+leds = 193
+capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys", "wheel", "onboard_macros"]
+
+[[device]]
+name = "K100 RGB (Mechanical)"
+vid = 0x1b1c
+pid = 0x1b7d
+protocol = "bragi"
+leds = 193
+capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys", "wheel", "onboard_macros"]

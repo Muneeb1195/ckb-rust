@@ -1,0 +1,140 @@
+# ckb-parity - design
+
+## 1. Goals
+
+- Support **every device ckb-next supports**, driven by data tables rather than
+  per-device code.
+- Match **iCUE's device-level features** per device, limited only by hardware
+  capability: lighting (layers, effects, hardware lighting), onboard profiles,
+  key remapping, macros, media/wheel keys, polling rate, DPI and mouse settings.
+- Keep the always-on footprint small: a Rust daemon without any GUI toolkit
+  loaded, plus a GUI that starts on demand and exits when closed.
+- Reactive lighting done properly: audio (PipeWire), temperature (hwmon) and
+  screen sampling (xdg-desktop-portal) with a strict frame budget.
+
+## 2. Non-goals
+
+- Corsair ecosystem integrations (Hue, Nanoleaf, Govee, Stream Deck), Murals,
+  game SDK integrations, audio DSP (EQ/surround/SoundID), NVIDIA Broadcast.
+- Firmware flashing. We only *read* firmware versions. Bricked devices are not
+  recoverable.
+- macOS and Windows support. Linux only.
+
+## 3. Architecture
+
+```
+ckb-daemon (systemd user service, udev-tagged hidraw access)
+  ├─ device layer      tables (devices crate) + protocol modules
+  ├─ effect engine     layer stack, reactive sources, plugin API
+  ├─ macro engine      evdev input + uinput output
+  └─ D-Bus API         org.ckb.Daemon
+ckb (CLI)              talks to the daemon over D-Bus
+ckb-gui (Tauri)        launches on demand, exits when closed
+```
+
+- The daemon never links a GUI toolkit.
+- The GUI is a client of the D-Bus API like any other app.
+- Root is not required: udev rules tag Corsair hidraw devices for the user
+  session.
+
+## 4. Reused from ckb-next (GPL-2.0)
+
+Pinned upstream: commit `e22eaf2f` of ckb-next master (the same build family as
+the installed 0.6.2.r164 package; v0.6.2 stable is over a year old).
+
+| ckb-next | What we take | How |
+|---|---|---|
+| `src/daemon/device.c`, `devnode.c` | VID/PID table, capability flags, quirks | Declarative device tables |
+| `src/daemon/nxp_proto.h` | NXP Protocol v2 (modern wired keyboards/mice) | Rust protocol module |
+| `src/daemon/legacykb_proto.h` | Legacy protocol (older keyboards) | Rust protocol module |
+| `src/daemon/bragi_proto.h` | Bragi handle-based protocol - used by the K100 family, many newer wired/wireless devices and Slipstream receivers | Rust protocol module |
+| `src/daemon/keymap*.c` | Key matrices | Data files |
+| `src/daemon/profile*.c` | `.ckb` profile container | Rust importer for existing profiles |
+| `src/animations/*/main.c` | Effect plugin ideas (13 effects) | Reimplemented Rust effects |
+| `linux/udev/*.rules`, systemd units | Access model | Adapted templates |
+
+## 5. Rewritten in Rust
+
+- USB/HID transport (`rusb`/hidraw), async, hotplug.
+- Device state machines (traits per capability: lighting, profile, DPI, input).
+- Command engine and packet codecs (from the documented protocol, not the C code).
+- Effect engine, layer stack, reactive sources, plugin API.
+- Macro engine (evdev in, uinput out).
+- Profile storage and D-Bus API (`zbus`).
+- Entire GUI (Tauri), replaced with a modern minimal design.
+
+## 6. Device model
+
+One table entry per USB interface, keyed by VID/PID:
+
+```toml
+[[device]]
+name = "K100 RGB"
+vid = 0x1b1c
+pid = 0x1bc5
+protocol = "bragi"          # nxp | legacy | bragi (K100 is Bragi)
+leds = 193
+capabilities = [
+  "per_key_rgb", "hardware_profiles", "polling_rate",
+  "media_keys", "wheel", "onboard_macros",
+]
+```
+
+Wireless receivers declare `slots = N` and match child devices by interface
+number and pairing slot.
+
+## 7. D-Bus API (sketch)
+
+```
+org.ckb.Daemon
+  /org/ckb/Daemon
+    ListDevices() -> a(...)
+    GetDevice(serial) -> (...)
+    SetLighting(serial, a(ay))
+    SetProfile(serial, s)
+    SaveProfile(serial, u8 slot)
+    GetCapabilities(serial) -> as
+  /org/ckb/Daemon/Devices/<serial>
+    properties: name, firmware, battery, polling_rate
+    signals: DeviceChanged, BatteryChanged
+```
+
+## 8. Effect engine
+
+- Layers: each effect renders into a frame buffer; layers composite with
+  opacity/blend modes.
+- Reactive sources: PipeWire FFT (audio), hwmon (temperature), portal screencast
+  (screen colors), evdev (key presses).
+- Plugin API: native Rust trait + an external process option (the old `pipe`
+  animation concept).
+- Budget: render at device frame rate, never busy-loop, idle when static.
+
+## 9. What ckb-next's issue tracker teaches us
+
+From the 100 most recently updated open issues (Dec 2026): 40 are new-device
+requests, 28 touch wireless/battery, 18 crashes/hangs, 13 memory, 11 profile
+saving, 7 GUI, plus Wayland and macro complaints.
+
+Design answers:
+
+- Device contributions must be a data change: auto-detect by VID/PID, a report
+  generator, a template entry.
+- Slipstream receivers: multi-device per receiver from day one.
+- Rust safety plus fuzzed packet parsers for the crash class of bugs.
+- No resident Qt GUI; daemon memory is budgeted and leak-tested.
+- Profile parser tested against a corpus of real `.ckb` files.
+- Wayland-first (portal APIs, libinput), X11 only where unavoidable.
+
+## 10. Milestones
+
+- **M0** - workspace, device tables for K100, Bragi protocol, lighting + polling.
+- **M1** - effect engine (layers, static effects), profile save/load, D-Bus API.
+- **M2** - hardware profiles, profile key, media/wheel, key remap, macros.
+- **M3** - reactive sources (audio, temperature, screen).
+- **M4** - legacy + bragi protocols: older keyboards, wireless mice/receivers.
+- **M5** - Tauri GUI.
+
+## 11. Licensing
+
+Porting ckb-next data and protocol encodings makes this project GPL-2.0. The
+GUI and daemon are distributed under the same license.
