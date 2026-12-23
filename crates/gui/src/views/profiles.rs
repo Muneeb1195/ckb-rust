@@ -3,7 +3,7 @@
 use iced::widget::{button, column, container, row, text, text_input, Space};
 use iced::{Alignment, Element, Length};
 
-use crate::model::parse_effect_spec;
+use crate::model::{human_effect_summary, parse_effect_spec};
 use crate::theme;
 use crate::{App, Message};
 
@@ -16,10 +16,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
                     .font(theme::FONT_SEMIBOLD)
                     .color(theme::TEXT_DIM),
                 Space::with_width(Length::Fill),
-                text(format!("{}% · {}", app.brightness_pct, app.current_effect_raw))
-                    .size(11.5)
-                    .font(theme::FONT_MONO)
-                    .color(theme::TEXT_MUTED),
+                text(format!(
+                    "{}% · {}",
+                    app.brightness_pct,
+                    human_effect_summary(&app.current_effect_raw)
+                ))
+                .size(11.5)
+                .color(theme::TEXT_MUTED),
             ],
             row![
                 text_input("Profile name, e.g. Work or Gaming…", &app.profile_name_input)
@@ -76,11 +79,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 let is_current = p.effect == app.current_effect_raw;
                 let (kind, c1, _, _, _) = parse_effect_spec(&p.effect);
                 let accent = kind.accent(c1);
-                let preview = if p.effect.len() > 36 {
-                    format!("{}…", &p.effect[..36])
-                } else {
-                    p.effect.clone()
-                };
+                let preview = human_effect_summary(&p.effect);
                 r = r.push(
                     container(
                         column![

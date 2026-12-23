@@ -27,7 +27,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         wheel_color: app.active_wheel_color(),
     })
     .width(Length::Fill)
-    .height(Length::Fixed(310.0));
+    .height(Length::Fixed(340.0));
 
     let hero = container(
         column![

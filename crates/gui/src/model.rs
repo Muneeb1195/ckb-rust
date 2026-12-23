@@ -493,6 +493,32 @@ pub fn parse_effect_spec(spec: &str) -> (EffectKind, Rgb, Rgb, f32, BTreeMap<Str
     (EffectKind::Rainbow, c1, c2, 0.2, per_key)
 }
 
+/// Concise human-readable summary of a raw daemon effect spec for cards/headers.
+pub fn human_effect_summary(spec: &str) -> String {
+    let s = spec.trim();
+    if s.is_empty() || s == "off" {
+        return "Off (Hardware)".into();
+    }
+    if s.contains(',') {
+        let count = s.split(',').count();
+        return format!("{count}-Layer Mix");
+    }
+    if let Some(rest) = s.strip_prefix("perkey:") {
+        let n = rest.split(';').filter(|p| p.contains('=')).count();
+        return if n == 0 {
+            "Per-Key (empty)".into()
+        } else {
+            format!("Per-Key ({n} keys)")
+        };
+    }
+    let (kind, c1, _, _, _) = parse_effect_spec(s);
+    if kind == EffectKind::Solid {
+        format!("Solid · {}", format_hex(c1))
+    } else {
+        kind.label().to_string()
+    }
+}
+
 /// System/media/desktop/driver actions matching `ckb-rust-daemon`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

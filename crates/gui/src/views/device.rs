@@ -159,11 +159,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
     for &hz in POLL_RATES {
         let active = current_hz == Some(u16::try_from(hz).unwrap_or(0));
         poll_btns = poll_btns.push(
-            button(text(format!("{hz} Hz")).size(12).font(theme::FONT_SEMIBOLD))
-                .width(Length::Fill)
-                .padding([9, 6])
-                .style(theme::chip(active))
-                .on_press(Message::SetPollRate(hz)),
+            button(
+                container(text(format!("{hz} Hz")).size(12).font(theme::FONT_SEMIBOLD))
+                    .width(Length::Fill)
+                    .center_x(Length::Fill),
+            )
+            .width(Length::Fill)
+            .padding([9, 6])
+            .style(theme::chip(active))
+            .on_press(Message::SetPollRate(hz)),
         );
     }
 

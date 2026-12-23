@@ -27,18 +27,21 @@ pub fn view(app: &App) -> Element<'_, Message> {
         column![
             canvas(WheelRingCanvas {
                 color: ring_color,
-                label: ring_label,
             })
             .width(Length::Fill)
-            .height(Length::Fixed(190.0)),
+            .height(Length::Fixed(185.0)),
+            text(ring_label)
+                .size(15)
+                .font(theme::FONT_SEMIBOLD)
+                .color(theme::TEXT_PRIMARY),
             text("Press the center dial button on your K100 to cycle enabled modes")
                 .size(11.5)
                 .color(theme::TEXT_DIM),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_x(Alignment::Center),
     )
-    .padding(16)
+    .padding(18)
     .width(Length::Fill)
     .style(theme::recessed_card);
 

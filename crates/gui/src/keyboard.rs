@@ -86,7 +86,8 @@ impl<'a> KeyboardCanvas<'a> {
         if self.mode == KeyboardMode::Keys {
             return [26, 31, 44];
         }
-        let dim = (f32::from(self.brightness_pct) / 100.0).clamp(0.08, 1.0);
+        // Keep low hardware brightness clearly visible in the app preview.
+        let dim = 0.48 + 0.52 * (f32::from(self.brightness_pct) / 100.0).clamp(0.0, 1.0);
         let nx = (k.x + k.w * 0.5) / self.keymap.width.max(1.0);
         let ny = (k.y + k.h * 0.5) / self.keymap.height.max(1.0);
         let t = self.time;
@@ -385,9 +386,9 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
                         (radius.top_left - 1.0).max(1.5).into(),
                     );
                     let top_bg = Color {
-                        r: (fill_color.r * 0.36 + 0.075).min(1.0),
-                        g: (fill_color.g * 0.36 + 0.086).min(1.0),
-                        b: (fill_color.b * 0.36 + 0.115).min(1.0),
+                        r: (fill_color.r * 0.52 + 0.10).min(1.0),
+                        g: (fill_color.g * 0.52 + 0.11).min(1.0),
+                        b: (fill_color.b * 0.52 + 0.14).min(1.0),
                         a: 1.0,
                     };
                     frame.fill(&top_path, top_bg);
@@ -457,30 +458,46 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
                 );
             }
 
-            if !k.label.is_empty() && !is_non_bind {
-                let font_size = (scale * 0.27).clamp(7.5, 11.5);
-                let label_color = if self.mode == KeyboardMode::Lighting {
-                    Color {
-                        r: (fill_color.r * 0.45 + 0.55).min(1.0),
-                        g: (fill_color.g * 0.45 + 0.55).min(1.0),
-                        b: (fill_color.b * 0.45 + 0.55).min(1.0),
-                        a: 0.96,
-                    }
-                } else if is_selected {
-                    Color::WHITE
-                } else {
-                    Color::from_rgb(0.84, 0.89, 0.95)
+            if !is_non_bind {
+                let display_label: &str = match k.id.as_str() {
+                    "light" => "BRI",
+                    "lock" => "LOCK",
+                    "stop" => "STOP",
+                    "prev" => "PREV",
+                    "play" => "PLAY",
+                    "next" => "NEXT",
+                    "up" => "↑",
+                    "down" => "↓",
+                    "left" => "←",
+                    "right" => "→",
+                    "ctrlwheelb" => "DIAL",
+                    _ => &k.label,
                 };
-                frame.fill_text(Text {
-                    content: k.label.clone(),
-                    position: Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.47),
-                    color: label_color,
-                    font: theme::FONT_SEMIBOLD,
-                    size: font_size.into(),
-                    horizontal_alignment: alignment::Horizontal::Center,
-                    vertical_alignment: alignment::Vertical::Center,
-                    ..Text::default()
-                });
+                if !display_label.is_empty() {
+                    let font_size = (scale * 0.25).clamp(7.0, 11.0);
+                    let label_color = if self.mode == KeyboardMode::Lighting {
+                        Color {
+                            r: (fill_color.r * 0.35 + 0.65).min(1.0),
+                            g: (fill_color.g * 0.35 + 0.65).min(1.0),
+                            b: (fill_color.b * 0.35 + 0.65).min(1.0),
+                            a: 0.98,
+                        }
+                    } else if is_selected {
+                        Color::WHITE
+                    } else {
+                        Color::from_rgb(0.84, 0.89, 0.95)
+                    };
+                    frame.fill_text(Text {
+                        content: display_label.to_string(),
+                        position: Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.48),
+                        color: label_color,
+                        font: theme::FONT_SEMIBOLD,
+                        size: font_size.into(),
+                        horizontal_alignment: alignment::Horizontal::Center,
+                        vertical_alignment: alignment::Vertical::Center,
+                        ..Text::default()
+                    });
+                }
             }
 
             if is_bound {
@@ -527,7 +544,6 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
 /// Circular 8-LED Control Wheel preview for the dedicated Wheel tab.
 pub struct WheelRingCanvas {
     pub color: Rgb,
-    pub label: String,
 }
 
 impl<M> canvas::Program<M> for WheelRingCanvas {
@@ -573,25 +589,16 @@ impl<M> canvas::Program<M> for WheelRingCanvas {
             frame.fill(&Path::circle(Point::new(px, py), 12.0), halo);
         }
 
-        // Center button cap
-        let inner = Path::circle(center, radius * 0.56);
-        frame.fill(&inner, Color::from_rgb(0.09, 0.11, 0.16));
+        // Center button cap (clean dot — label renders below canvas so it never overflows).
+        let inner = Path::circle(center, radius * 0.52);
+        frame.fill(&inner, Color::from_rgb(0.085, 0.105, 0.155));
         frame.stroke(
             &inner,
             Stroke::default()
-                .with_width(1.0)
-                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.12)),
+                .with_width(1.2)
+                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.14)),
         );
-
-        frame.fill_text(Text {
-            content: self.label.clone(),
-            position: center,
-            color: theme::TEXT_PRIMARY,
-            size: 13.0.into(),
-            horizontal_alignment: alignment::Horizontal::Center,
-            vertical_alignment: alignment::Vertical::Center,
-            ..Text::default()
-        });
+        frame.fill(&Path::circle(center, 5.0), accent);
 
         vec![frame.into_geometry()]
     }

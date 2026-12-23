@@ -19,8 +19,8 @@ pub const BG_CANVAS: Color = Color::from_rgb(0.039, 0.047, 0.067); // #0a0c11
 pub const BG_ELEVATED: Color = Color::from_rgb(0.110, 0.137, 0.200); // #1c2333
 pub const BG_RECESSED: Color = Color::from_rgb(0.047, 0.059, 0.086); // #0c0f16
 
-pub const BORDER_HAIRLINE: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.075 };
-pub const BORDER_STRONG: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.15 };
+pub const BORDER_HAIRLINE: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.045 };
+pub const BORDER_STRONG: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.11 };
 
 pub const TEXT_PRIMARY: Color = Color::from_rgb(0.949, 0.965, 0.984); // #f2f6fb
 pub const TEXT_MUTED: Color = Color::from_rgb(0.588, 0.651, 0.741); // #96a6bd
@@ -92,11 +92,11 @@ pub fn card(_: &Theme) -> container::Style {
 
 pub fn recessed_card(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(BG_RECESSED.into()),
+        background: Some(Color::from_rgb(0.090, 0.110, 0.165).into()),
         border: Border {
-            color: BORDER_HAIRLINE,
-            width: 1.0,
-            radius: 14.0.into(),
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 12.0.into(),
         },
         ..Default::default()
     }
@@ -187,13 +187,13 @@ pub fn effect_card(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
     move |_, status| {
         let bg = if active {
             vertical_gradient(
-                Color::from_rgb(0.118, 0.165, 0.275),
-                Color::from_rgb(0.086, 0.122, 0.208),
+                Color::from_rgb(0.118, 0.172, 0.290),
+                Color::from_rgb(0.090, 0.129, 0.220),
             )
         } else if matches!(status, button::Status::Hovered) {
-            Color::from_rgb(0.102, 0.125, 0.180).into()
+            Color::from_rgb(0.114, 0.141, 0.208).into()
         } else {
-            BG_RECESSED.into()
+            Color::from_rgb(0.090, 0.110, 0.165).into()
         };
         button::Style {
             background: Some(bg),
@@ -204,7 +204,7 @@ pub fn effect_card(active: bool) -> impl Fn(&Theme, button::Status) -> button::S
                 } else if matches!(status, button::Status::Hovered) {
                     BORDER_STRONG
                 } else {
-                    BORDER_HAIRLINE
+                    Color::TRANSPARENT
                 },
                 width: 1.0,
                 radius: 12.0.into(),
@@ -219,9 +219,9 @@ pub fn chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
         let bg = if active {
             ACCENT_SOFT
         } else if matches!(status, button::Status::Hovered) {
-            Color::from_rgba(1.0, 1.0, 1.0, 0.08)
+            Color::from_rgb(0.125, 0.153, 0.220)
         } else {
-            BG_RECESSED
+            Color::from_rgb(0.094, 0.114, 0.169)
         };
         button::Style {
             background: Some(bg.into()),
@@ -236,7 +236,7 @@ pub fn chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
                 } else if matches!(status, button::Status::Hovered) {
                     BORDER_STRONG
                 } else {
-                    BORDER_HAIRLINE
+                    Color::TRANSPARENT
                 },
                 width: 1.0,
                 radius: 10.0.into(),

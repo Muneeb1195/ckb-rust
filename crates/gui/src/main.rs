@@ -945,59 +945,63 @@ impl App {
         };
 
         let header = container(
-            row![
+            container(
                 row![
-                    container(Space::new(8, 8)).style(theme::color_dot(if self.connected {
-                        [0x34, 0xd3, 0x99]
-                    } else {
-                        [0xef, 0x44, 0x44]
-                    })),
-                    text("ckb-rust")
-                        .size(15.5)
-                        .font(theme::FONT_BOLD)
-                        .color(theme::TEXT_PRIMARY),
-                    container(
-                        text(dev_badge)
-                            .size(11)
-                            .font(theme::FONT_SEMIBOLD)
-                            .color(theme::TEXT_MUTED),
+                    row![
+                        container(Space::new(8, 8)).style(theme::color_dot(if self.connected {
+                            [0x34, 0xd3, 0x99]
+                        } else {
+                            [0xef, 0x44, 0x44]
+                        })),
+                        text("ckb-rust")
+                            .size(15.5)
+                            .font(theme::FONT_BOLD)
+                            .color(theme::TEXT_PRIMARY),
+                        container(
+                            text(dev_badge)
+                                .size(11)
+                                .font(theme::FONT_SEMIBOLD)
+                                .color(theme::TEXT_MUTED),
+                        )
+                        .padding([3, 9])
+                        .style(theme::pill_container),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    Space::with_width(Length::Fill),
+                    tabs,
+                    Space::with_width(Length::Fill),
+                    button(
+                        text(if self.win_lock {
+                            "Win-Lock ON"
+                        } else {
+                            "Win-Lock"
+                        })
+                        .size(11)
+                        .color(if self.win_lock {
+                            iced::Color::WHITE
+                        } else {
+                            theme::TEXT_MUTED
+                        }),
                     )
-                    .padding([3, 9])
-                    .style(theme::pill_container),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-                Space::with_width(Length::Fill),
-                tabs,
-                Space::with_width(Length::Fill),
-                button(
-                    text(if self.win_lock {
-                        "Win-Lock ON"
+                    .style(if self.win_lock {
+                        theme::danger_btn
                     } else {
-                        "Win-Lock"
+                        theme::ghost_btn
                     })
-                    .size(11)
-                    .color(if self.win_lock {
-                        iced::Color::WHITE
-                    } else {
-                        theme::TEXT_MUTED
-                    }),
-                )
-                .style(if self.win_lock {
-                    theme::danger_btn
-                } else {
-                    theme::ghost_btn
-                })
-                .padding([5, 11])
-                .on_press(Message::SetWinLock(!self.win_lock)),
-                text(if self.connected { "Live" } else { "Offline" })
-                    .size(11)
-                    .color(status_color),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
+                    .padding([5, 11])
+                    .on_press(Message::SetWinLock(!self.win_lock)),
+                    text(if self.connected { "Live" } else { "Offline" })
+                        .size(11)
+                        .color(status_color),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .max_width(1220)
+            .center_x(Length::Fill),
         )
-        .padding([10, 20])
+        .padding([10, 24])
         .width(Length::Fill)
         .style(theme::header_bar);
 
@@ -1032,9 +1036,14 @@ impl App {
 
         column![
             header,
-            scrollable(page)
-                .style(theme::scrollable_style)
-                .height(Length::Fill),
+            scrollable(
+                container(page)
+                    .max_width(1220)
+                    .center_x(Length::Fill),
+            )
+            .style(theme::scrollable_style)
+            .width(Length::Fill)
+            .height(Length::Fill),
         ]
         .width(Length::Fill)
         .height(Length::Fill)

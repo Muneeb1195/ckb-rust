@@ -28,7 +28,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         wheel_color: app.active_wheel_color(),
     })
     .width(Length::Fill)
-    .height(Length::Fixed(310.0));
+    .height(Length::Fixed(340.0));
 
     let hero = container(
         column![
@@ -251,16 +251,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
         if app.effect_kind.uses_c2() {
             insp = insp.push(
                 row![
-                    button(text("Primary").size(11.5).font(theme::FONT_SEMIBOLD))
-                        .width(Length::Fill)
-                        .padding([6, 10])
-                        .style(theme::chip(app.active_color_slot == 0))
-                        .on_press(Message::SelectColorSlot(0)),
-                    button(text("Secondary").size(11.5).font(theme::FONT_SEMIBOLD))
-                        .width(Length::Fill)
-                        .padding([6, 10])
-                        .style(theme::chip(app.active_color_slot == 1))
-                        .on_press(Message::SelectColorSlot(1)),
+                    button(
+                        container(text("Primary").size(11.5).font(theme::FONT_SEMIBOLD))
+                            .width(Length::Fill)
+                            .center_x(Length::Fill),
+                    )
+                    .width(Length::Fill)
+                    .padding([6, 10])
+                    .style(theme::chip(app.active_color_slot == 0))
+                    .on_press(Message::SelectColorSlot(0)),
+                    button(
+                        container(text("Secondary").size(11.5).font(theme::FONT_SEMIBOLD))
+                            .width(Length::Fill)
+                            .center_x(Length::Fill),
+                    )
+                    .width(Length::Fill)
+                    .padding([6, 10])
+                    .style(theme::chip(app.active_color_slot == 1))
+                    .on_press(Message::SelectColorSlot(1)),
                 ]
                 .spacing(6),
             );
@@ -315,11 +323,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
         );
     } else if app.effect_kind.uses_c1() || app.effect_kind.uses_c2() {
         insp = insp.push(
-            button(text("Apply Effect").size(12.5).font(theme::FONT_SEMIBOLD))
-                .width(Length::Fill)
-                .style(theme::primary_btn)
-                .padding([9, 16])
-                .on_press(Message::ApplyCurrentEffect),
+            button(
+                container(text("Apply Effect").size(12.5).font(theme::FONT_SEMIBOLD))
+                    .width(Length::Fill)
+                    .center_x(Length::Fill),
+            )
+            .width(Length::Fill)
+            .style(theme::primary_btn)
+            .padding([9, 16])
+            .on_press(Message::ApplyCurrentEffect),
         );
     }
 
