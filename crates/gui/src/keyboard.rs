@@ -288,21 +288,21 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
         let mut frame = Frame::new(renderer, bounds.size());
         let (ox, oy, scale) = self.layout_rect(bounds);
 
-        // Outer anodized chassis bezel + recessed deck.
+        // Outer neutral graphite bezel + recessed dark deck.
         let outer = Path::rounded_rectangle(
             Point::new(ox - 16.0, oy - 16.0),
             Size::new(
                 self.keymap.width * scale + 32.0,
                 self.keymap.height * scale + 32.0,
             ),
-            20.0.into(),
+            18.0.into(),
         );
-        frame.fill(&outer, Color::from_rgb(0.068, 0.080, 0.112));
+        frame.fill(&outer, Color::from_rgb(0.086, 0.086, 0.102));
         frame.stroke(
             &outer,
             Stroke::default()
-                .with_width(1.2)
-                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.09)),
+                .with_width(1.0)
+                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.08)),
         );
 
         let deck = Path::rounded_rectangle(
@@ -311,14 +311,14 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
                 self.keymap.width * scale + 18.0,
                 self.keymap.height * scale + 18.0,
             ),
-            14.0.into(),
+            12.0.into(),
         );
-        frame.fill(&deck, Color::from_rgb(0.036, 0.043, 0.060));
+        frame.fill(&deck, Color::from_rgb(0.043, 0.043, 0.051));
         frame.stroke(
             &deck,
             Stroke::default()
                 .with_width(1.0)
-                .with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.6)),
+                .with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.7)),
         );
 
         for k in &self.keymap.keys {
@@ -409,15 +409,15 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
                     );
                 }
             } else {
-                // Keys mode: calm dark sculpted keycaps with crisp selection state.
+                // Keys mode: calm neutral graphite keycaps with crisp selection state.
                 let body = if is_selected {
-                    Color::from_rgb(0.15, 0.26, 0.48)
+                    Color::from_rgb(0.11, 0.24, 0.48)
                 } else if is_hovered && !is_non_bind {
-                    Color::from_rgb(0.14, 0.18, 0.26)
+                    Color::from_rgb(0.16, 0.16, 0.20)
                 } else if is_non_bind {
-                    Color::from_rgba(0.08, 0.10, 0.14, 0.45)
+                    Color::from_rgba(0.08, 0.08, 0.10, 0.42)
                 } else {
-                    Color::from_rgb(0.082, 0.098, 0.137)
+                    Color::from_rgb(0.102, 0.102, 0.122)
                 };
                 frame.fill(&path, body);
 
@@ -434,11 +434,11 @@ impl canvas::Program<KeyboardEvent> for KeyboardCanvas<'_> {
                     frame.fill(
                         &top_path,
                         if is_selected {
-                            Color::from_rgb(0.20, 0.34, 0.60)
+                            Color::from_rgb(0.16, 0.34, 0.64)
                         } else if is_hovered {
-                            Color::from_rgb(0.18, 0.23, 0.33)
+                            Color::from_rgb(0.21, 0.21, 0.26)
                         } else {
-                            Color::from_rgb(0.114, 0.137, 0.192)
+                            Color::from_rgb(0.145, 0.145, 0.173)
                         },
                     );
                 }
@@ -567,14 +567,14 @@ impl<M> canvas::Program<M> for WheelRingCanvas {
         glow.a = 0.14;
         frame.fill(&Path::circle(center, radius + 16.0), glow);
 
-        // Outer dial body
+        // Outer dial body (neutral graphite)
         let dial = Path::circle(center, radius + 6.0);
-        frame.fill(&dial, Color::from_rgb(0.06, 0.07, 0.10));
+        frame.fill(&dial, Color::from_rgb(0.075, 0.075, 0.090));
         frame.stroke(
             &dial,
             Stroke::default()
                 .with_width(1.2)
-                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.10)),
+                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.09)),
         );
 
         // 8 illuminated ring segments (clockwise from 12 o'clock)
@@ -591,7 +591,7 @@ impl<M> canvas::Program<M> for WheelRingCanvas {
 
         // Center button cap (clean dot — label renders below canvas so it never overflows).
         let inner = Path::circle(center, radius * 0.52);
-        frame.fill(&inner, Color::from_rgb(0.085, 0.105, 0.155));
+        frame.fill(&inner, Color::from_rgb(0.110, 0.110, 0.133));
         frame.stroke(
             &inner,
             Stroke::default()

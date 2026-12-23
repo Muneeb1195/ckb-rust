@@ -2,6 +2,7 @@
 
 mod color_picker;
 mod dbus;
+mod icons;
 mod keyboard;
 mod model;
 mod theme;
@@ -11,7 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use ckb_devices::keymap::Keymap;
-use iced::widget::{button, column, container, row, scrollable, text, Space};
+use iced::widget::{button, column, container, row, stack, text, Space};
 use iced::{Alignment, Element, Length, Size, Subscription, Task, Theme};
 
 use crate::keyboard::KeyboardEvent;
@@ -917,93 +918,77 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let dev_badge = self
-            .devices
-            .iter()
-            .find(|d| d.id == self.active_device)
-            .or_else(|| self.devices.first())
-            .map(|d| d.name.split('(').next().unwrap_or(&d.name).trim())
-            .unwrap_or("Offline");
-
-        let tabs = container(
-            row![
-                nav_btn("Lighting", Tab::Lighting, self.tab),
-                nav_btn("Keys", Tab::Keys, self.tab),
-                nav_btn("Wheel", Tab::Wheel, self.tab),
-                nav_btn("Profiles", Tab::Profiles, self.tab),
-                nav_btn("Device", Tab::Device, self.tab),
-            ]
-            .spacing(4),
-        )
-        .padding([3, 4])
-        .style(theme::pill_container);
-
-        let status_color = if self.connected {
-            theme::EMERALD
-        } else {
-            theme::DANGER
-        };
-
-        let header = container(
-            container(
-                row![
-                    row![
-                        container(Space::new(8, 8)).style(theme::color_dot(if self.connected {
-                            [0x34, 0xd3, 0x99]
-                        } else {
-                            [0xef, 0x44, 0x44]
-                        })),
-                        text("ckb-rust")
-                            .size(15.5)
-                            .font(theme::FONT_BOLD)
-                            .color(theme::TEXT_PRIMARY),
-                        container(
-                            text(dev_badge)
-                                .size(11)
-                                .font(theme::FONT_SEMIBOLD)
-                                .color(theme::TEXT_MUTED),
-                        )
-                        .padding([3, 9])
-                        .style(theme::pill_container),
+        let rail = container(
+            column![
+                container(icons::icon(icons::LOGO, 22.0, theme::ACCENT))
+                    .padding([12, 0]),
+                Space::with_height(10),
+                rail_btn(icons::SUN, "Light", Tab::Lighting, self.tab),
+                rail_btn(icons::KEYBOARD, "Keys", Tab::Keys, self.tab),
+                rail_btn(icons::DISC, "Wheel", Tab::Wheel, self.tab),
+                rail_btn(icons::LAYERS, "Saved", Tab::Profiles, self.tab),
+                rail_btn(icons::CPU, "Device", Tab::Device, self.tab),
+                Space::with_height(Length::Fill),
+                button(
+                    column![
+                        icons::icon(
+                            if self.win_lock {
+                                icons::LOCK
+                            } else {
+                                icons::UNLOCK
+                            },
+                            17.0,
+                            if self.win_lock {
+                                theme::DANGER
+                            } else {
+                                theme::TEXT_DIM
+                            },
+                        ),
+                        text("Lock")
+                            .size(10)
+                            .font(theme::FONT_MEDIUM)
+                            .color(if self.win_lock {
+                                theme::DANGER
+                            } else {
+                                theme::TEXT_DIM
+                            }),
                     ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                    Space::with_width(Length::Fill),
-                    tabs,
-                    Space::with_width(Length::Fill),
-                    button(
-                        text(if self.win_lock {
-                            "Win-Lock ON"
-                        } else {
-                            "Win-Lock"
-                        })
-                        .size(11)
-                        .color(if self.win_lock {
-                            iced::Color::WHITE
-                        } else {
-                            theme::TEXT_MUTED
-                        }),
-                    )
-                    .style(if self.win_lock {
-                        theme::danger_btn
+                    .spacing(3)
+                    .align_x(Alignment::Center),
+                )
+                .width(56)
+                .padding([8, 4])
+                .style(if self.win_lock {
+                    theme::danger_btn
+                } else {
+                    theme::ghost_btn
+                })
+                .on_press(Message::SetWinLock(!self.win_lock)),
+                row![
+                    container(Space::new(7, 7)).style(theme::color_dot(if self.connected {
+                        [0x10, 0xb9, 0x81]
                     } else {
-                        theme::ghost_btn
-                    })
-                    .padding([5, 11])
-                    .on_press(Message::SetWinLock(!self.win_lock)),
-                    text(if self.connected { "Live" } else { "Offline" })
-                        .size(11)
-                        .color(status_color),
+                        [0xef, 0x44, 0x44]
+                    })),
+                    text(if self.connected { "Live" } else { "Off" })
+                        .size(10)
+                        .font(theme::FONT_MEDIUM)
+                        .color(if self.connected {
+                            theme::EMERALD
+                        } else {
+                            theme::DANGER
+                        }),
                 ]
-                .spacing(10)
+                .spacing(5)
                 .align_y(Alignment::Center),
-            )
-            .max_width(1220)
-            .center_x(Length::Fill),
+            ]
+            .spacing(6)
+            .padding([10, 8])
+            .align_x(Alignment::Center),
         )
-        .padding([10, 24])
-        .width(Length::Fill)
-        .style(theme::header_bar);
+        .width(Length::Fixed(72.0))
+        .height(Length::Fill)
+        .style(theme::rail_bar);
 
         let body: Element<'_, Message> = match self.tab {
             Tab::Lighting => views::lighting::view(self),
@@ -1013,41 +998,41 @@ impl App {
             Tab::Device => views::device::view(self),
         };
 
-        let mut page = column![body].padding([16, 20]).spacing(14).width(Length::Fill);
+        let shell = row![
+            rail,
+            container(Space::new(1, Length::Fill))
+                .height(Length::Fill)
+                .style(theme::divider),
+            body,
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill);
 
         if let Some((msg, is_err)) = &self.toast {
-            page = page.push(
+            let toast = container(
                 container(
                     row![
                         text(msg).size(12).color(theme::TEXT_PRIMARY),
-                        Space::with_width(Length::Fill),
                         button(text("×").size(13))
                             .style(theme::ghost_btn)
-                            .padding([2, 8])
+                            .padding([1, 7])
                             .on_press(Message::DismissToast),
                     ]
+                    .spacing(12)
                     .align_y(Alignment::Center),
                 )
                 .padding([9, 14])
-                .width(Length::Fill)
                 .style(theme::toast_style(*is_err)),
-            );
-        }
-
-        column![
-            header,
-            scrollable(
-                container(page)
-                    .max_width(1220)
-                    .center_x(Length::Fill),
             )
-            .style(theme::scrollable_style)
             .width(Length::Fill)
-            .height(Length::Fill),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+            .height(Length::Fill)
+            .padding(18)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::End);
+            stack![shell, toast].into()
+        } else {
+            shell.into()
+        }
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -1072,18 +1057,49 @@ impl App {
     }
 }
 
-fn nav_btn(label: &'static str, tab: Tab, active_tab: Tab) -> Element<'static, Message> {
-    button(text(label).size(12).font(theme::FONT_SEMIBOLD))
-        .padding([6, 15])
-        .style(theme::nav_pill(tab == active_tab))
-        .on_press(Message::SwitchTab(tab))
-        .into()
+fn rail_btn(
+    icon_data: &'static [u8],
+    label: &'static str,
+    tab: Tab,
+    active_tab: Tab,
+) -> Element<'static, Message> {
+    let active = tab == active_tab;
+    let color = if active {
+        theme::ACCENT
+    } else {
+        theme::TEXT_DIM
+    };
+    button(
+        column![
+            icons::icon(icon_data, 18.0, color),
+            text(label)
+                .size(10)
+                .font(if active {
+                    theme::FONT_SEMIBOLD
+                } else {
+                    theme::FONT_MEDIUM
+                })
+                .color(if active {
+                    theme::TEXT_PRIMARY
+                } else {
+                    theme::TEXT_DIM
+                }),
+        ]
+        .spacing(4)
+        .align_x(Alignment::Center),
+    )
+    .width(56)
+    .padding([9, 4])
+    .style(theme::rail_btn(active))
+    .on_press(Message::SwitchTab(tab))
+    .into()
 }
 
 fn main() -> iced::Result {
     iced::application("ckb-rust", App::update, App::view)
         .subscription(App::subscription)
         .theme(App::theme)
-        .window_size(Size::new(1120.0, 780.0))
+        .default_font(theme::FONT_REGULAR)
+        .window_size(Size::new(1240.0, 760.0))
         .run_with(App::new)
 }

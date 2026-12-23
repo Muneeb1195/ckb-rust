@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 ckb-devices = { path = "../devices" }
-iced = { version = "0.13", features = ["canvas", "tokio"] }
+iced = { version = "0.13", features = ["canvas", "tokio", "svg"] }
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

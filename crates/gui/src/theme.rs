@@ -1,39 +1,58 @@
-//! Cohesive dark obsidian design system with custom styles for every `iced` widget.
+//! Neutral zinc/obsidian Linear-style design system with Adwaita Sans (Inter 4.0).
 
-use iced::widget::{button, checkbox, container, overlay::menu, pick_list, scrollable, slider, text_input};
-use iced::{font, Background, Border, Color, Font, Gradient, Radians, Shadow, Theme, Vector};
+use iced::widget::{
+    button, checkbox, container, overlay::menu, pick_list, scrollable, slider, text_input,
+};
+use iced::{font, Border, Color, Font, Shadow, Theme, Vector};
 
 use crate::model::Rgb;
 
+pub const FONT_REGULAR: Font = Font {
+    family: font::Family::Name("Adwaita Sans"),
+    weight: font::Weight::Normal,
+    ..Font::DEFAULT
+};
+pub const FONT_MEDIUM: Font = Font {
+    family: font::Family::Name("Adwaita Sans"),
+    weight: font::Weight::Medium,
+    ..Font::DEFAULT
+};
 pub const FONT_SEMIBOLD: Font = Font {
+    family: font::Family::Name("Adwaita Sans"),
     weight: font::Weight::Semibold,
     ..Font::DEFAULT
 };
 pub const FONT_BOLD: Font = Font {
+    family: font::Family::Name("Adwaita Sans"),
     weight: font::Weight::Bold,
     ..Font::DEFAULT
 };
-pub const FONT_MONO: Font = Font::MONOSPACE;
+pub const FONT_MONO: Font = Font {
+    family: font::Family::Name("Adwaita Mono"),
+    ..Font::MONOSPACE
+};
 
-pub const BG_CANVAS: Color = Color::from_rgb(0.039, 0.047, 0.067); // #0a0c11
-pub const BG_ELEVATED: Color = Color::from_rgb(0.110, 0.137, 0.200); // #1c2333
-pub const BG_RECESSED: Color = Color::from_rgb(0.047, 0.059, 0.086); // #0c0f16
+// Pure neutral zinc/obsidian palette (no muddy navy blue)
+pub const BG_CANVAS: Color = Color::from_rgb(0.035, 0.035, 0.043); // #09090b
+pub const BG_PANEL: Color = Color::from_rgb(0.067, 0.067, 0.078); // #111114
+pub const BG_TILE: Color = Color::from_rgb(0.094, 0.094, 0.110); // #18181c
+pub const BG_HOVER: Color = Color::from_rgb(0.133, 0.133, 0.157); // #222228
 
-pub const BORDER_HAIRLINE: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.045 };
-pub const BORDER_STRONG: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.11 };
+pub const BORDER_SUBTLE: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.06 };
+pub const BORDER_HOVER: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.13 };
 
-pub const TEXT_PRIMARY: Color = Color::from_rgb(0.949, 0.965, 0.984); // #f2f6fb
-pub const TEXT_MUTED: Color = Color::from_rgb(0.588, 0.651, 0.741); // #96a6bd
-pub const TEXT_DIM: Color = Color::from_rgb(0.388, 0.455, 0.553); // #63748d
+pub const TEXT_PRIMARY: Color = Color::from_rgb(0.980, 0.980, 0.980); // #fafafa
+pub const TEXT_MUTED: Color = Color::from_rgb(0.631, 0.631, 0.667); // #a1a1aa
+pub const TEXT_DIM: Color = Color::from_rgb(0.443, 0.443, 0.478); // #71717a
 
-pub const ACCENT: Color = Color::from_rgb(0.310, 0.549, 1.0); // #4f8cff
-pub const ACCENT_SOFT: Color = Color { r: 0.310, g: 0.549, b: 1.0, a: 0.16 };
-pub const EMERALD: Color = Color::from_rgb(0.204, 0.827, 0.600); // #34d399
+pub const ACCENT: Color = Color::from_rgb(0.231, 0.510, 0.965); // #3b82f6
+pub const ACCENT_SOFT: Color = Color { r: 0.231, g: 0.510, b: 0.965, a: 0.16 };
+pub const EMERALD: Color = Color::from_rgb(0.063, 0.725, 0.506); // #10b981
 pub const DANGER: Color = Color::from_rgb(0.937, 0.267, 0.267); // #ef4444
 
 pub fn app_theme() -> Theme {
     Theme::custom(
-        "ckb-rust obsidian".into(),
+        "ckb-rust zinc".into(),
         iced::theme::Palette {
             background: BG_CANVAS,
             text: TEXT_PRIMARY,
@@ -44,47 +63,34 @@ pub fn app_theme() -> Theme {
     )
 }
 
-fn vertical_gradient(top: Color, bottom: Color) -> Background {
-    Gradient::Linear(
-        iced::gradient::Linear::new(Radians(std::f32::consts::PI))
-            .add_stop(0.0, top)
-            .add_stop(1.0, bottom),
-    )
-    .into()
+pub fn rail_bar(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(BG_PANEL.into()),
+        ..Default::default()
+    }
 }
 
-pub fn header_bar(_: &Theme) -> container::Style {
+pub fn inspector_drawer(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(Color::from_rgba(0.047, 0.059, 0.086, 0.98).into()),
-        border: Border {
-            color: BORDER_HAIRLINE,
-            width: 0.0,
-            radius: 0.0.into(),
-        },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
-            offset: Vector::new(0.0, 2.0),
-            blur_radius: 14.0,
-        },
+        background: Some(BG_PANEL.into()),
+        ..Default::default()
+    }
+}
+
+pub fn divider(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.065).into()),
         ..Default::default()
     }
 }
 
 pub fn card(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(vertical_gradient(
-            Color::from_rgb(0.086, 0.106, 0.153),
-            Color::from_rgb(0.063, 0.078, 0.114),
-        )),
+        background: Some(BG_PANEL.into()),
         border: Border {
-            color: BORDER_HAIRLINE,
+            color: BORDER_SUBTLE,
             width: 1.0,
-            radius: 18.0.into(),
-        },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-            offset: Vector::new(0.0, 10.0),
-            blur_radius: 28.0,
+            radius: 14.0.into(),
         },
         ..Default::default()
     }
@@ -92,11 +98,11 @@ pub fn card(_: &Theme) -> container::Style {
 
 pub fn recessed_card(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(Color::from_rgb(0.090, 0.110, 0.165).into()),
+        background: Some(BG_TILE.into()),
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
-            radius: 12.0.into(),
+            radius: 10.0.into(),
         },
         ..Default::default()
     }
@@ -104,9 +110,9 @@ pub fn recessed_card(_: &Theme) -> container::Style {
 
 pub fn pill_container(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(BG_RECESSED.into()),
+        background: Some(BG_TILE.into()),
         border: Border {
-            color: BORDER_HAIRLINE,
+            color: BORDER_SUBTLE,
             width: 1.0,
             radius: 999.0.into(),
         },
@@ -129,36 +135,58 @@ pub fn toast_style(is_err: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(
             if is_err {
-                Color::from_rgba(0.32, 0.08, 0.10, 0.96)
+                Color::from_rgba(0.24, 0.06, 0.07, 0.96)
             } else {
-                Color::from_rgba(0.09, 0.14, 0.23, 0.96)
+                Color::from_rgba(0.11, 0.11, 0.14, 0.96)
             }
             .into(),
         ),
         border: Border {
             color: if is_err {
-                Color::from_rgba(0.94, 0.27, 0.27, 0.50)
+                Color::from_rgba(0.94, 0.27, 0.27, 0.45)
             } else {
-                Color::from_rgba(0.31, 0.55, 1.0, 0.45)
+                BORDER_HOVER
             },
             width: 1.0,
-            radius: 12.0.into(),
+            radius: 10.0.into(),
         },
         shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.50),
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.55),
             offset: Vector::new(0.0, 8.0),
-            blur_radius: 22.0,
+            blur_radius: 24.0,
         },
         ..Default::default()
+    }
+}
+
+pub fn rail_btn(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let bg = if active {
+            Color::from_rgb(0.125, 0.125, 0.153)
+        } else if matches!(status, button::Status::Hovered) {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.045)
+        } else {
+            Color::TRANSPARENT
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if active { TEXT_PRIMARY } else { TEXT_DIM },
+            border: Border {
+                color: if active { BORDER_SUBTLE } else { Color::TRANSPARENT },
+                width: 1.0,
+                radius: 10.0.into(),
+            },
+            ..Default::default()
+        }
     }
 }
 
 pub fn nav_pill(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let bg = if active {
-            BG_ELEVATED
+            BG_HOVER
         } else if matches!(status, button::Status::Hovered) {
-            Color::from_rgba(1.0, 1.0, 1.0, 0.055)
+            Color::from_rgba(1.0, 1.0, 1.0, 0.045)
         } else {
             Color::TRANSPARENT
         };
@@ -166,19 +194,11 @@ pub fn nav_pill(active: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
             background: Some(bg.into()),
             text_color: if active { TEXT_PRIMARY } else { TEXT_MUTED },
             border: Border {
-                color: if active { BORDER_STRONG } else { Color::TRANSPARENT },
+                color: if active { BORDER_SUBTLE } else { Color::TRANSPARENT },
                 width: 1.0,
-                radius: 999.0.into(),
+                radius: 8.0.into(),
             },
-            shadow: if active {
-                Shadow {
-                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.3),
-                    offset: Vector::new(0.0, 2.0),
-                    blur_radius: 6.0,
-                }
-            } else {
-                Shadow::default()
-            },
+            ..Default::default()
         }
     }
 }
@@ -186,28 +206,25 @@ pub fn nav_pill(active: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
 pub fn effect_card(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let bg = if active {
-            vertical_gradient(
-                Color::from_rgb(0.118, 0.172, 0.290),
-                Color::from_rgb(0.090, 0.129, 0.220),
-            )
+            Color::from_rgba(0.231, 0.510, 0.965, 0.14)
         } else if matches!(status, button::Status::Hovered) {
-            Color::from_rgb(0.114, 0.141, 0.208).into()
+            BG_HOVER
         } else {
-            Color::from_rgb(0.090, 0.110, 0.165).into()
+            BG_TILE
         };
         button::Style {
-            background: Some(bg),
+            background: Some(bg.into()),
             text_color: if active { TEXT_PRIMARY } else { TEXT_MUTED },
             border: Border {
                 color: if active {
-                    Color::from_rgba(0.31, 0.55, 1.0, 0.72)
+                    Color::from_rgba(0.231, 0.510, 0.965, 0.65)
                 } else if matches!(status, button::Status::Hovered) {
-                    BORDER_STRONG
+                    BORDER_HOVER
                 } else {
                     Color::TRANSPARENT
                 },
                 width: 1.0,
-                radius: 12.0.into(),
+                radius: 9.0.into(),
             },
             ..Default::default()
         }
@@ -219,27 +236,25 @@ pub fn chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
         let bg = if active {
             ACCENT_SOFT
         } else if matches!(status, button::Status::Hovered) {
-            Color::from_rgb(0.125, 0.153, 0.220)
+            BG_HOVER
         } else {
-            Color::from_rgb(0.094, 0.114, 0.169)
+            BG_TILE
         };
         button::Style {
             background: Some(bg.into()),
             text_color: if active {
-                Color::from_rgb(0.84, 0.91, 1.0)
+                Color::from_rgb(0.66, 0.80, 1.0)
             } else {
                 TEXT_MUTED
             },
             border: Border {
                 color: if active {
-                    Color::from_rgba(0.31, 0.55, 1.0, 0.60)
-                } else if matches!(status, button::Status::Hovered) {
-                    BORDER_STRONG
+                    Color::from_rgba(0.231, 0.510, 0.965, 0.55)
                 } else {
                     Color::TRANSPARENT
                 },
                 width: 1.0,
-                radius: 10.0.into(),
+                radius: 8.0.into(),
             },
             ..Default::default()
         }
@@ -248,44 +263,40 @@ pub fn chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 
 pub fn primary_btn(_: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
-        button::Status::Hovered => Color::from_rgb(0.38, 0.61, 1.0),
-        button::Status::Pressed => Color::from_rgb(0.24, 0.47, 0.90),
-        button::Status::Disabled => Color::from_rgba(0.31, 0.55, 1.0, 0.35),
+        button::Status::Hovered => Color::from_rgb(0.30, 0.56, 0.98),
+        button::Status::Pressed => Color::from_rgb(0.18, 0.44, 0.88),
+        button::Status::Disabled => Color::from_rgba(0.231, 0.510, 0.965, 0.35),
         _ => ACCENT,
     };
     button::Style {
         background: Some(bg.into()),
         text_color: Color::WHITE,
         border: Border {
-            color: Color::from_rgba(1.0, 1.0, 1.0, 0.14),
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
             width: 1.0,
-            radius: 10.0.into(),
+            radius: 9.0.into(),
         },
-        shadow: Shadow {
-            color: Color::from_rgba(0.31, 0.55, 1.0, 0.25),
-            offset: Vector::new(0.0, 3.0),
-            blur_radius: 10.0,
-        },
+        ..Default::default()
     }
 }
 
 pub fn ghost_btn(_: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
-        button::Status::Hovered => Color::from_rgba(1.0, 1.0, 1.0, 0.10),
-        button::Status::Pressed => Color::from_rgba(1.0, 1.0, 1.0, 0.05),
-        _ => Color::from_rgba(1.0, 1.0, 1.0, 0.045),
+        button::Status::Hovered => BG_HOVER,
+        button::Status::Pressed => Color::from_rgb(0.10, 0.10, 0.12),
+        _ => BG_TILE,
     };
     button::Style {
         background: Some(bg.into()),
         text_color: TEXT_PRIMARY,
         border: Border {
             color: if matches!(status, button::Status::Hovered) {
-                BORDER_STRONG
+                BORDER_HOVER
             } else {
-                BORDER_HAIRLINE
+                BORDER_SUBTLE
             },
             width: 1.0,
-            radius: 10.0.into(),
+            radius: 9.0.into(),
         },
         ..Default::default()
     }
@@ -293,16 +304,16 @@ pub fn ghost_btn(_: &Theme, status: button::Status) -> button::Style {
 
 pub fn danger_btn(_: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
-        button::Status::Hovered => Color::from_rgba(0.94, 0.27, 0.27, 0.28),
-        _ => Color::from_rgba(0.94, 0.27, 0.27, 0.15),
+        button::Status::Hovered => Color::from_rgba(0.94, 0.27, 0.27, 0.26),
+        _ => Color::from_rgba(0.94, 0.27, 0.27, 0.14),
     };
     button::Style {
         background: Some(bg.into()),
-        text_color: Color::from_rgb(1.0, 0.68, 0.68),
+        text_color: Color::from_rgb(0.99, 0.65, 0.65),
         border: Border {
-            color: Color::from_rgba(0.94, 0.27, 0.27, 0.42),
+            color: Color::from_rgba(0.94, 0.27, 0.27, 0.36),
             width: 1.0,
-            radius: 10.0.into(),
+            radius: 9.0.into(),
         },
         ..Default::default()
     }
@@ -316,11 +327,11 @@ pub fn swatch_btn(rgb: Rgb, active: bool) -> impl Fn(&Theme, button::Status) -> 
             color: if active {
                 Color::WHITE
             } else if matches!(status, button::Status::Hovered) {
-                Color::from_rgba(1.0, 1.0, 1.0, 0.72)
+                Color::from_rgba(1.0, 1.0, 1.0, 0.68)
             } else {
-                Color::from_rgba(1.0, 1.0, 1.0, 0.20)
+                Color::from_rgba(1.0, 1.0, 1.0, 0.18)
             },
-            width: if active { 2.2 } else { 1.0 },
+            width: if active { 2.0 } else { 1.0 },
             radius: 999.0.into(),
         },
         ..Default::default()
@@ -331,29 +342,23 @@ pub fn color_dot(rgb: Rgb) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Color::from_rgb8(rgb[0], rgb[1], rgb[2]).into()),
         border: Border {
-            color: Color::from_rgba(1.0, 1.0, 1.0, 0.22),
+            color: Color::from_rgba(1.0, 1.0, 1.0, 0.20),
             width: 1.0,
             radius: 999.0.into(),
-        },
-        shadow: Shadow {
-            color: Color::from_rgba8(rgb[0], rgb[1], rgb[2], 0.42),
-            offset: Vector::new(0.0, 0.0),
-            blur_radius: 8.0,
         },
         ..Default::default()
     }
 }
 
-/// Slim pill slider with cobalt fill and white circular handle.
 pub fn slider_style(_: &Theme, status: slider::Status) -> slider::Style {
     let hovered = matches!(status, slider::Status::Hovered | slider::Status::Dragged);
     slider::Style {
         rail: slider::Rail {
             backgrounds: (
                 ACCENT.into(),
-                Color::from_rgb(0.133, 0.165, 0.231).into(),
+                Color::from_rgb(0.165, 0.165, 0.196).into(),
             ),
-            width: 5.0,
+            width: 4.0,
             border: Border {
                 radius: 999.0.into(),
                 ..Default::default()
@@ -361,7 +366,7 @@ pub fn slider_style(_: &Theme, status: slider::Status) -> slider::Style {
         },
         handle: slider::Handle {
             shape: slider::HandleShape::Circle {
-                radius: if hovered { 8.0 } else { 6.5 },
+                radius: if hovered { 7.5 } else { 6.0 },
             },
             background: Color::WHITE.into(),
             border_width: 2.0,
@@ -370,19 +375,21 @@ pub fn slider_style(_: &Theme, status: slider::Status) -> slider::Style {
     }
 }
 
-/// Sleek recessed text input with cobalt focus ring.
 pub fn text_input_style(_: &Theme, status: text_input::Status) -> text_input::Style {
     let (border_color, bg) = match status {
-        text_input::Status::Focused => (Color::from_rgba(0.31, 0.55, 1.0, 0.80), Color::from_rgb(0.055, 0.071, 0.106)),
-        text_input::Status::Hovered => (BORDER_STRONG, BG_RECESSED),
-        _ => (BORDER_HAIRLINE, BG_RECESSED),
+        text_input::Status::Focused => (
+            Color::from_rgba(0.231, 0.510, 0.965, 0.78),
+            Color::from_rgb(0.055, 0.055, 0.067),
+        ),
+        text_input::Status::Hovered => (BORDER_HOVER, BG_TILE),
+        _ => (BORDER_SUBTLE, BG_TILE),
     };
     text_input::Style {
         background: bg.into(),
         border: Border {
             color: border_color,
             width: 1.0,
-            radius: 10.0.into(),
+            radius: 9.0.into(),
         },
         icon: TEXT_DIM,
         placeholder: TEXT_DIM,
@@ -391,42 +398,39 @@ pub fn text_input_style(_: &Theme, status: text_input::Status) -> text_input::St
     }
 }
 
-/// Flat dark dropdown trigger matching text inputs.
 pub fn pick_list_style(_: &Theme, status: pick_list::Status) -> pick_list::Style {
     let border_color = match status {
-        pick_list::Status::Opened => Color::from_rgba(0.31, 0.55, 1.0, 0.80),
-        pick_list::Status::Hovered => BORDER_STRONG,
-        _ => BORDER_HAIRLINE,
+        pick_list::Status::Opened => Color::from_rgba(0.231, 0.510, 0.965, 0.78),
+        pick_list::Status::Hovered => BORDER_HOVER,
+        _ => BORDER_SUBTLE,
     };
     pick_list::Style {
         text_color: TEXT_PRIMARY,
         placeholder_color: TEXT_DIM,
         handle_color: TEXT_MUTED,
-        background: BG_RECESSED.into(),
+        background: BG_TILE.into(),
         border: Border {
             color: border_color,
             width: 1.0,
-            radius: 10.0.into(),
+            radius: 9.0.into(),
         },
     }
 }
 
-/// Elevated dark dropdown menu overlay.
 pub fn pick_list_menu_style(_: &Theme) -> menu::Style {
     menu::Style {
         text_color: TEXT_PRIMARY,
-        background: Color::from_rgb(0.086, 0.106, 0.157).into(),
+        background: Color::from_rgb(0.102, 0.102, 0.122).into(),
         border: Border {
-            color: BORDER_STRONG,
+            color: BORDER_HOVER,
             width: 1.0,
-            radius: 12.0.into(),
+            radius: 10.0.into(),
         },
         selected_text_color: Color::WHITE,
-        selected_background: Color::from_rgba(0.31, 0.55, 1.0, 0.28).into(),
+        selected_background: ACCENT_SOFT.into(),
     }
 }
 
-/// Rounded minimalist checkbox.
 pub fn checkbox_style(_: &Theme, status: checkbox::Status) -> checkbox::Style {
     let (checked, hovered) = match status {
         checkbox::Status::Active { is_checked } => (is_checked, false),
@@ -434,13 +438,13 @@ pub fn checkbox_style(_: &Theme, status: checkbox::Status) -> checkbox::Style {
         checkbox::Status::Disabled { is_checked } => (is_checked, false),
     };
     checkbox::Style {
-        background: if checked { ACCENT } else { BG_RECESSED }.into(),
+        background: if checked { ACCENT } else { BG_TILE }.into(),
         icon_color: Color::WHITE,
         border: Border {
             color: if checked {
                 ACCENT
             } else if hovered {
-                BORDER_STRONG
+                BORDER_HOVER
             } else {
                 Color::from_rgba(1.0, 1.0, 1.0, 0.22)
             },
@@ -451,7 +455,6 @@ pub fn checkbox_style(_: &Theme, status: checkbox::Status) -> checkbox::Style {
     }
 }
 
-/// Ultra-thin dark translucent scrollbar.
 pub fn scrollable_style(_: &Theme, status: scrollable::Status) -> scrollable::Style {
     let active = matches!(
         status,
@@ -462,9 +465,9 @@ pub fn scrollable_style(_: &Theme, status: scrollable::Status) -> scrollable::St
         border: Border::default(),
         scroller: scrollable::Scroller {
             color: if active {
-                Color::from_rgba(1.0, 1.0, 1.0, 0.24)
+                Color::from_rgba(1.0, 1.0, 1.0, 0.22)
             } else {
-                Color::from_rgba(1.0, 1.0, 1.0, 0.10)
+                Color::from_rgba(1.0, 1.0, 1.0, 0.08)
             },
             border: Border {
                 radius: 999.0.into(),
