@@ -89,14 +89,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("another ckb-daemon is already running ({reply:?})").into());
     }
 
-    // Optional effect engine: owns the device on a worker thread.
+    // Optional effect engine: opens the device only when an effect is applied.
     let mut engine = None;
     if args.iter().any(|a| a == "--engine") {
         let entry = find(0x1b1c, 0x1bc5).ok_or("K100 not in device table")?;
-        let transport = UsbTransport::open(entry.vid, entry.pid)?;
-        let dev = BragiDevice::new(transport);
-        engine = Some(ckb_daemon::engine::spawn(dev));
-        println!("effect engine running (org.ckb.Daemon1 SetEffect)");
+        engine = Some(ckb_daemon::engine::spawn(entry.vid, entry.pid));
+        println!("effect engine ready (org.ckb.Daemon1 SetEffect)");
     }
 
     let manager = Manager::new(
@@ -113,9 +111,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ = sigterm.recv() => {},
     }
     if let Some(engine) = engine {
+        // Blocks until the worker has restored hardware mode and released
+        // the device.
         engine.shutdown();
-        // Give the worker a frame or two to restore hardware mode.
-        std::thread::sleep(std::time::Duration::from_millis(300));
     }
     Ok(())
 }

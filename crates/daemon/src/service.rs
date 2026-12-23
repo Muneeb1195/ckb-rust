@@ -95,6 +95,11 @@ impl Manager {
 
     /// Set the hardware brightness level (0-3).
     async fn set_brightness(&self, level: u8) -> Result<(), zbus::fdo::Error> {
+        if level > 3 {
+            return Err(zbus::fdo::Error::InvalidArgs(format!(
+                "brightness {level} out of range (0-3)"
+            )));
+        }
         self.engine()?
             .brightness(level)
             .map_err(zbus::fdo::Error::Failed)

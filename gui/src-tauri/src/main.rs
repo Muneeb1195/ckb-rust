@@ -18,12 +18,10 @@ trait Daemon {
     async fn set_brightness(&self, level: u8) -> zbus::Result<()>;
 }
 
-async fn proxy() -> Result<DaemonProxy<'static>, String> {
-    let conn = zbus::Connection::session()
+async fn connect() -> Result<zbus::Connection, String> {
+    zbus::Connection::session()
         .await
-        .map_err(|e| format!("session bus: {e}"))?;
-    let conn: &'static zbus::Connection = Box::leak(Box::new(conn));
-    DaemonProxy::new(conn).await.map_err(|e| e.to_string())
+        .map_err(|e| format!("session bus: {e}"))
 }
 
 #[derive(Serialize)]
@@ -36,7 +34,9 @@ struct Device {
 
 #[tauri::command]
 async fn devices() -> Result<Vec<Device>, String> {
-    let listed = proxy().await?.list_devices().await.map_err(|e| e.to_string())?;
+    let conn = connect().await?;
+    let proxy = DaemonProxy::new(&conn).await.map_err(|e| e.to_string())?;
+    let listed = proxy.list_devices().await.map_err(|e| e.to_string())?;
     Ok(listed
         .into_iter()
         .map(|(id, name, protocol, capabilities)| Device {
@@ -54,17 +54,23 @@ async fn devices() -> Result<Vec<Device>, String> {
 
 #[tauri::command]
 async fn set_effect(spec: String) -> Result<String, String> {
-    proxy().await?.set_effect(&spec).await.map_err(|e| e.to_string())
+    let conn = connect().await?;
+    let proxy = DaemonProxy::new(&conn).await.map_err(|e| e.to_string())?;
+    proxy.set_effect(&spec).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn current_effect() -> Result<String, String> {
-    proxy().await?.current_effect().await.map_err(|e| e.to_string())
+    let conn = connect().await?;
+    let proxy = DaemonProxy::new(&conn).await.map_err(|e| e.to_string())?;
+    proxy.current_effect().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn set_brightness(level: u8) -> Result<(), String> {
-    proxy().await?.set_brightness(level).await.map_err(|e| e.to_string())
+    let conn = connect().await?;
+    let proxy = DaemonProxy::new(&conn).await.map_err(|e| e.to_string())?;
+    proxy.set_brightness(level).await.map_err(|e| e.to_string())
 }
 
 fn main() {

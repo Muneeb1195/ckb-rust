@@ -8,12 +8,23 @@ function setStatus(text, kind = "") {
   statusEl.className = "status" + (kind ? " " + kind : "");
 }
 
-async function setEffect(spec) {
+const chips = document.querySelectorAll(".chip");
+
+function markActive(spec) {
+  chips.forEach((c) => c.classList.toggle("active", c.dataset.spec === spec));
+}
+
+async function setEffect(spec, chip) {
+  const previous = currentEl.textContent;
+  if (chip) chips.forEach((c) => c.classList.remove("active"));
+  if (chip) chip.classList.add("active");
   try {
     const name = await invoke("set_effect", { spec });
     currentEl.textContent = name;
+    markActive(name);
     setStatus("connected", "ok");
   } catch (err) {
+    markActive(previous);
     setStatus(String(err), "err");
   }
 }
@@ -46,7 +57,9 @@ async function refreshDevices() {
 
 async function refreshCurrent() {
   try {
-    currentEl.textContent = (await invoke("current_effect")) || "off";
+    const current = (await invoke("current_effect")) || "off";
+    currentEl.textContent = current;
+    markActive(current);
   } catch (err) {
     setStatus(String(err), "err");
   }
@@ -56,12 +69,8 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-document.querySelectorAll(".chip").forEach((chip) =>
-  chip.addEventListener("click", () => {
-    document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
-    chip.classList.add("active");
-    setEffect(chip.dataset.spec);
-  })
+chips.forEach((chip) =>
+  chip.addEventListener("click", () => setEffect(chip.dataset.spec, chip))
 );
 
 document.getElementById("apply-color").addEventListener("click", () => {
@@ -90,6 +99,8 @@ document.querySelectorAll(".nav").forEach((btn) =>
     document.querySelectorAll("main > section").forEach((s) => (s.hidden = s.id !== btn.dataset.section));
   })
 );
+
+window.addEventListener("focus", refreshCurrent);
 
 window.addEventListener("DOMContentLoaded", async () => {
   await refreshDevices();

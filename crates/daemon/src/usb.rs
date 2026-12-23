@@ -88,7 +88,7 @@ impl UsbTransport {
             interface: eps.interface,
             ep_out: eps.out,
             ep_in: eps.in_,
-            timeout: Duration::from_secs(2),
+            timeout: Duration::from_millis(250),
         })
     }
 

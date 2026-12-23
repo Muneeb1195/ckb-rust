@@ -5,6 +5,7 @@
 //! and brightness when it stops.
 
 use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use ckb_devices::protocol::bragi::{self, DeviceError};
@@ -12,11 +13,14 @@ use ckb_devices::protocol::bragi::{self, DeviceError};
 use crate::device::{BragiDevice, Error};
 use crate::effects::{Breathing, Effect, Gradient, LayerStack, Rainbow, Rgb, Static, Wave};
 use crate::transport::Transport;
+use crate::usb::UsbTransport;
 
 /// LEDs on the K100.
 pub const LEDS: usize = 193;
 /// Frame interval (~30 fps).
 pub const FRAME: Duration = Duration::from_millis(33);
+/// Consecutive failed frame writes before the device is considered lost.
+const LOST_AFTER: u32 = 5;
 
 /// What the user asked for, as a serializable-ish spec.
 #[derive(Debug, Clone, PartialEq)]
@@ -130,9 +134,9 @@ fn make(spec: &EffectSpec) -> Option<Box<dyn Effect>> {
 
 /// Commands accepted by the worker thread.
 pub enum Command {
-    /// Apply an effect; the ack fires once it is actually in effect.
-    Set(EffectSpec, Option<mpsc::Sender<()>>),
-    Brightness(u8),
+    /// Apply an effect; the ack reports whether it took effect.
+    Set(EffectSpec, Option<mpsc::Sender<Result<(), String>>>),
+    Brightness(u8, Option<mpsc::Sender<Result<(), String>>>),
     Shutdown,
 }
 
@@ -141,107 +145,198 @@ pub enum Command {
 pub struct EngineHandle {
     tx: mpsc::Sender<Command>,
     current: Arc<Mutex<String>>,
+    worker: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl EngineHandle {
     pub fn set(&self, spec: EffectSpec) -> Result<(), String> {
-        let (ack_tx, ack_rx) = mpsc::channel();
-        self.tx
-            .send(Command::Set(spec, Some(ack_tx)))
-            .map_err(|_| "engine stopped".to_string())?;
-        // Wait until the worker has applied it so CurrentEffect is consistent.
-        ack_rx
-            .recv_timeout(Duration::from_secs(2))
-            .map_err(|_| "engine did not apply the effect in time".to_string())
+        self.request(|ack| Command::Set(spec, Some(ack)))
     }
 
     pub fn brightness(&self, level: u8) -> Result<(), String> {
+        if level > 3 {
+            return Err(format!("brightness {level} out of range (0-3)"));
+        }
+        self.request(|ack| Command::Brightness(level, Some(ack)))
+    }
+
+    /// Send a command and wait until the worker has applied it, so callers
+    /// never observe a stale state.
+    fn request(
+        &self,
+        make: impl FnOnce(mpsc::Sender<Result<(), String>>) -> Command,
+    ) -> Result<(), String> {
+        let (ack_tx, ack_rx) = mpsc::channel();
         self.tx
-            .send(Command::Brightness(level))
-            .map_err(|_| "engine stopped".to_string())
+            .send(make(ack_tx))
+            .map_err(|_| "engine stopped".to_string())?;
+        match ack_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(result) => result,
+            Err(_) => Err("engine did not respond in time".to_string()),
+        }
     }
 
     pub fn current(&self) -> String {
         self.current.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
+    /// Ask the worker to restore hardware mode and wait until it has.
     pub fn shutdown(&self) {
         let _ = self.tx.send(Command::Shutdown);
+        let worker = self.worker.lock().ok().and_then(|mut w| w.take());
+        if let Some(worker) = worker {
+            let _ = worker.join();
+        }
     }
 }
 
-/// State while the engine has taken the device over.
-struct Active {
+/// An open device plus the state needed to hand it back untouched.
+struct Session<T: Transport> {
+    dev: BragiDevice<T>,
     alt: bool,
     previous_mode: u16,
+    /// Fine-grained brightness (0-1000) if the device supports it, otherwise
+    /// coarse (0-3). Matches ckb-next's probing order.
+    brightness_fine: bool,
     previous_brightness: Option<u16>,
 }
 
+/// Detect which brightness property the device supports.
+fn probe_brightness_mode<T: Transport>(dev: &mut BragiDevice<T>) -> Result<bool, Error> {
+    match dev.get(bragi::property::BRIGHTNESS) {
+        Ok(_) => Ok(true),
+        Err(Error::Device(_)) => {
+            // Coarse devices report the fine property as unsupported.
+            dev.get(bragi::property::BRIGHTNESS_COARSE)?;
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Map a 0-3 UI level onto the device-native brightness value.
+fn brightness_value(fine: bool, level: u8) -> u16 {
+    if fine {
+        match level {
+            0 => 0,
+            1 => 333,
+            2 => 667,
+            _ => 1000,
+        }
+    } else {
+        u16::from(level.min(3))
+    }
+}
+
+fn brightness_property(fine: bool) -> u8 {
+    if fine {
+        bragi::property::BRIGHTNESS
+    } else {
+        bragi::property::BRIGHTNESS_COARSE
+    }
+}
+
+fn set_brightness<T: Transport>(
+    dev: &mut BragiDevice<T>,
+    fine: bool,
+    level: u8,
+) -> Result<(), Error> {
+    dev.set(brightness_property(fine), brightness_value(fine, level))
+}
+
 /// Switch the device to software lighting and open the lighting handle.
-fn attach<T: Transport>(dev: &mut BragiDevice<T>) -> Result<Active, Error> {
+fn attach<T: Transport>(mut dev: BragiDevice<T>) -> Result<Session<T>, Error> {
     let previous_mode = dev.get(bragi::property::MODE)? as u16;
     dev.set(bragi::property::MODE, bragi::mode::SOFTWARE)?;
+
+    let brightness_fine = match probe_brightness_mode(&mut dev) {
+        Ok(fine) => fine,
+        Err(e) => {
+            let _ = dev.set(bragi::property::MODE, previous_mode);
+            return Err(e);
+        }
+    };
     let previous_brightness = dev
-        .get(bragi::property::BRIGHTNESS_COARSE)
+        .get(brightness_property(brightness_fine))
         .ok()
         .map(|b| b as u16);
-    let _ = dev.set(bragi::property::BRIGHTNESS_COARSE, 3);
+    let _ = set_brightness(&mut dev, brightness_fine, 3);
 
     let alt = match dev.open_handle(bragi::handle::LIGHTING, bragi::resource::LIGHTING) {
         Ok(()) => false,
         Err(Error::Device(DeviceError(0x01))) | Err(Error::Device(DeviceError(0x06))) => {
-            dev.open_handle(bragi::handle::LIGHTING, bragi::resource::ALT_LIGHTING)?;
+            if let Err(e) = dev.open_handle(bragi::handle::LIGHTING, bragi::resource::ALT_LIGHTING)
+            {
+                let _ = dev.set(bragi::property::MODE, previous_mode);
+                return Err(e);
+            }
             let _ = dev.open_handle(
                 bragi::handle::SECOND_LIGHTING,
                 bragi::resource::LIGHTING_EXTRA,
             );
             true
         }
-        Err(e) => return Err(e),
+        Err(e) => {
+            let _ = dev.set(bragi::property::MODE, previous_mode);
+            return Err(e);
+        }
     };
-    println!("engine: attached (mode {previous_mode} -> software, alt: {alt})");
-    Ok(Active {
+    println!(
+        "engine: attached (mode {previous_mode} -> software, alt: {alt}, brightness: {})",
+        if brightness_fine { "fine" } else { "coarse" }
+    );
+    Ok(Session {
+        dev,
         alt,
         previous_mode,
+        brightness_fine,
         previous_brightness,
     })
 }
 
 /// Hand the device back: close handles, restore brightness and mode.
-fn detach<T: Transport>(dev: &mut BragiDevice<T>, active: Active) {
-    let _ = dev.close_handle(bragi::handle::SECOND_LIGHTING);
-    let _ = dev.close_handle(bragi::handle::LIGHTING);
-    if let Some(b) = active.previous_brightness {
-        let _ = dev.set(bragi::property::BRIGHTNESS_COARSE, b);
+fn detach<T: Transport>(session: &mut Session<T>) {
+    let _ = session.dev.close_handle(bragi::handle::SECOND_LIGHTING);
+    let _ = session.dev.close_handle(bragi::handle::LIGHTING);
+    if let Some(b) = session.previous_brightness {
+        let _ = session
+            .dev
+            .set(brightness_property(session.brightness_fine), b);
     }
-    let restored = dev.set(bragi::property::MODE, active.previous_mode);
+    let restored = session
+        .dev
+        .set(bragi::property::MODE, session.previous_mode);
     println!(
         "engine: detached, mode restored to {} ({restored:?})",
-        active.previous_mode
+        session.previous_mode
     );
 }
 
 /// Apply a requested effect. `off` detaches and returns lighting to hardware;
-/// anything else attaches lazily on first use.
-fn apply_set<T: Transport>(
-    dev: &mut BragiDevice<T>,
-    active: &mut Option<Active>,
+/// anything else opens the device and attaches lazily on first use.
+fn apply_set<T: Transport, F>(
+    open: &mut F,
+    session: &mut Option<Session<T>>,
     current: &Arc<Mutex<String>>,
     spec: EffectSpec,
     effect: &mut Option<Box<dyn Effect>>,
-) {
+) -> Result<(), String>
+where
+    F: FnMut() -> Result<BragiDevice<T>, Error>,
+{
     if spec == EffectSpec::Off {
-        if let Some(a) = active.take() {
-            detach(dev, a);
+        if let Some(mut s) = session.take() {
+            detach(&mut s);
         }
         *effect = None;
     } else {
-        if active.is_none() {
+        if session.is_none() {
+            let dev = open().map_err(|e| format!("open device: {e}"))?;
             match attach(dev) {
-                Ok(a) => *active = Some(a),
+                Ok(s) => *session = Some(s),
                 Err(e) => {
                     eprintln!("engine: cannot attach: {e:?}");
-                    return;
+                    return Err(format!("{e}"));
                 }
             }
         }
@@ -250,30 +345,68 @@ fn apply_set<T: Transport>(
     if let Ok(mut c) = current.lock() {
         *c = spec.name();
     }
+    Ok(())
 }
 
-/// Own the device on a worker thread and drive effects until shutdown.
+/// Set brightness on the active session, or directly on the hardware when no
+/// effect is running (without switching modes).
+fn apply_brightness<T: Transport, F>(
+    open: &mut F,
+    session: &mut Option<Session<T>>,
+    level: u8,
+) -> Result<(), String>
+where
+    F: FnMut() -> Result<BragiDevice<T>, Error>,
+{
+    let result = if let Some(s) = session.as_mut() {
+        set_brightness(&mut s.dev, s.brightness_fine, level)
+    } else {
+        match open() {
+            Ok(mut dev) => match probe_brightness_mode(&mut dev) {
+                Ok(fine) => set_brightness(&mut dev, fine, level),
+                Err(e) => Err(e),
+            },
+            Err(e) => return Err(format!("open device: {e}")),
+        }
+    };
+    result.map_err(|e| format!("{e}"))
+}
+
+/// Spawn the engine for a real USB Bragi device.
 ///
-/// Nothing is written to the device until the first non-`off` effect is
-/// requested, so a running daemon never disturbs the keyboard's hardware
-/// lighting on its own.
-pub fn spawn<T: Transport + Send + 'static>(dev: BragiDevice<T>) -> EngineHandle {
+/// The device is opened only when an effect is applied and released when
+/// lighting returns to hardware, so an idle daemon never holds the interface
+/// and survives replugs/suspend.
+pub fn spawn(vid: u16, pid: u16) -> EngineHandle {
+    spawn_with(move || {
+        let transport = UsbTransport::open(vid, pid).map_err(Error::Transport)?;
+        Ok(BragiDevice::new(transport))
+    })
+}
+
+fn spawn_with<T, F>(open: F) -> EngineHandle
+where
+    T: Transport + Send + 'static,
+    F: FnMut() -> Result<BragiDevice<T>, Error> + Send + 'static,
+{
     let (tx, rx) = mpsc::channel();
     let current = Arc::new(Mutex::new("off".to_string()));
     let shared = current.clone();
-    std::thread::spawn(move || {
-        run(dev, rx, shared);
-    });
-    EngineHandle { tx, current }
+    let worker = std::thread::spawn(move || run(open, rx, shared));
+    EngineHandle {
+        tx,
+        current,
+        worker: Arc::new(Mutex::new(Some(worker))),
+    }
 }
 
-fn run<T: Transport>(
-    mut dev: BragiDevice<T>,
-    rx: mpsc::Receiver<Command>,
-    current: Arc<Mutex<String>>,
-) -> BragiDevice<T> {
+fn run<T, F>(mut open: F, rx: mpsc::Receiver<Command>, current: Arc<Mutex<String>>)
+where
+    T: Transport,
+    F: FnMut() -> Result<BragiDevice<T>, Error>,
+{
     let start = Instant::now();
-    let mut active: Option<Active> = None;
+    let mut session: Option<Session<T>> = None;
     let mut effect: Option<Box<dyn Effect>> = None;
     let mut errors: u32 = 0;
 
@@ -282,16 +415,15 @@ fn run<T: Transport>(
         loop {
             match rx.try_recv() {
                 Ok(Command::Set(spec, ack)) => {
-                    apply_set(&mut dev, &mut active, &current, spec, &mut effect);
+                    let result = apply_set(&mut open, &mut session, &current, spec, &mut effect);
                     if let Some(ack) = ack {
-                        let _ = ack.send(());
+                        let _ = ack.send(result);
                     }
                 }
-                Ok(Command::Brightness(b)) => {
-                    if active.is_some() {
-                        let _ = dev.set(bragi::property::BRIGHTNESS_COARSE, u16::from(b));
-                    } else {
-                        eprintln!("engine: no effect active, ignoring brightness");
+                Ok(Command::Brightness(level, ack)) => {
+                    let result = apply_brightness(&mut open, &mut session, level);
+                    if let Some(ack) = ack {
+                        let _ = ack.send(result);
                     }
                 }
                 Ok(Command::Shutdown) => break 'outer,
@@ -300,53 +432,93 @@ fn run<T: Transport>(
             }
         }
 
-        if let (Some(a), Some(fx)) = (active.as_ref(), effect.as_mut()) {
+        let rendered = if let (Some(s), Some(fx)) = (session.as_mut(), effect.as_mut()) {
             let colors = fx.render(start.elapsed().as_secs_f32(), LEDS);
-            let payload = if a.alt {
+            let payload = if s.alt {
                 bragi::lighting_payload_alt_headed(&colors)
             } else {
                 bragi::lighting_payload(&colors)
             };
-            match dev.write(bragi::handle::LIGHTING, &payload) {
+            Some(s.dev.write(bragi::handle::LIGHTING, &payload))
+        } else {
+            None
+        };
+
+        if let Some(result) = rendered {
+            match result {
                 Ok(()) => errors = 0,
                 Err(e) => {
-                    // A transient USB hiccup must not kill the engine.
-                    if errors == 0 || errors.is_multiple_of(150) {
+                    errors += 1;
+                    if errors == 1 || errors.is_multiple_of(30) {
                         eprintln!("engine: frame write failed ({errors}): {e:?}");
                     }
-                    errors += 1;
+                    if errors >= LOST_AFTER {
+                        eprintln!("engine: device lost, returning to idle");
+                        session = None;
+                        effect = None;
+                        errors = 0;
+                        if let Ok(mut c) = current.lock() {
+                            *c = "off".to_string();
+                        }
+                    }
                 }
             }
             std::thread::sleep(FRAME);
         } else {
             match rx.recv() {
                 Ok(Command::Set(spec, ack)) => {
-                    apply_set(&mut dev, &mut active, &current, spec, &mut effect);
+                    let result = apply_set(&mut open, &mut session, &current, spec, &mut effect);
                     if let Some(ack) = ack {
-                        let _ = ack.send(());
+                        let _ = ack.send(result);
                     }
                 }
-                Ok(Command::Brightness(b)) => {
-                    if active.is_some() {
-                        let _ = dev.set(bragi::property::BRIGHTNESS_COARSE, u16::from(b));
+                Ok(Command::Brightness(level, ack)) => {
+                    let result = apply_brightness(&mut open, &mut session, level);
+                    if let Some(ack) = ack {
+                        let _ = ack.send(result);
                     }
                 }
-                Ok(Command::Shutdown) | Err(_) => break,
+                Ok(Command::Shutdown) | Err(_) => break 'outer,
             }
         }
     }
 
-    if let Some(a) = active.take() {
-        detach(&mut dev, a);
+    if let Some(mut s) = session.take() {
+        detach(&mut s);
     }
-    dev
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::FakeTransport;
-    use std::sync::mpsc;
+    use crate::transport::{FakeTransport, TransportError};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Transport handle sharing one scripted backend so tests can inspect
+    /// what was sent and count how often the device was opened.
+    struct SharedTransport(Arc<Mutex<FakeTransport>>);
+
+    impl Transport for SharedTransport {
+        fn send(&mut self, packet: &[u8]) -> Result<(), TransportError> {
+            self.0.lock().unwrap().send(packet)
+        }
+
+        fn recv(&mut self, len: usize) -> Result<Vec<u8>, TransportError> {
+            self.0.lock().unwrap().recv(len)
+        }
+    }
+
+    fn fake_engine() -> (EngineHandle, Arc<Mutex<FakeTransport>>, Arc<AtomicUsize>) {
+        let shared = Arc::new(Mutex::new(FakeTransport::default()));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let shared2 = shared.clone();
+        let opens2 = opens.clone();
+        let engine = spawn_with(move || {
+            opens2.fetch_add(1, Ordering::SeqCst);
+            Ok(BragiDevice::new(SharedTransport(shared2.clone())))
+        });
+        (engine, shared, opens)
+    }
 
     #[test]
     fn parse_effects() {
@@ -393,53 +565,67 @@ mod tests {
     }
 
     #[test]
-    fn worker_renders_and_stops() {
-        let (tx, rx) = mpsc::channel();
-        let current = Arc::new(Mutex::new("off".to_string()));
-        let dev = BragiDevice::new(FakeTransport::default());
-        let shared = current.clone();
-        let worker = std::thread::spawn(move || run(dev, rx, shared));
-
-        tx.send(Command::Set(EffectSpec::Rainbow, None)).unwrap();
+    fn engine_renders_and_stops() {
+        let (engine, shared, opens) = fake_engine();
+        engine.set(EffectSpec::Rainbow).unwrap();
         std::thread::sleep(Duration::from_millis(100));
-        tx.send(Command::Shutdown).unwrap();
-        let dev = worker.join().unwrap();
+        engine.shutdown();
 
-        assert_eq!(*current.lock().unwrap(), "rainbow");
-        assert!(!dev.transport().sent.is_empty());
+        assert_eq!(engine.current(), "rainbow");
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert!(!shared.lock().unwrap().sent.is_empty());
     }
 
     #[test]
-    fn worker_is_lazy_until_first_effect() {
-        let (tx, rx) = mpsc::channel();
-        let current = Arc::new(Mutex::new("off".to_string()));
-        let dev = BragiDevice::new(FakeTransport::default());
-        let worker = std::thread::spawn(move || run(dev, rx, current));
-        tx.send(Command::Shutdown).unwrap();
-        let dev = worker.join().unwrap();
+    fn engine_is_lazy_until_first_effect() {
+        let (engine, shared, opens) = fake_engine();
+        engine.shutdown();
+        assert_eq!(opens.load(Ordering::SeqCst), 0);
         assert!(
-            dev.transport().sent.is_empty(),
-            "no packets may be sent before an effect is requested"
+            shared.lock().unwrap().sent.is_empty(),
+            "no device may be opened or written before an effect is requested"
         );
     }
 
     #[test]
     fn off_detaches_and_restores_mode() {
-        let (tx, rx) = mpsc::channel();
-        let current = Arc::new(Mutex::new("off".to_string()));
-        let dev = BragiDevice::new(FakeTransport::default());
-        let worker = std::thread::spawn(move || run(dev, rx, current));
+        let (engine, shared, _) = fake_engine();
+        engine.set(EffectSpec::Static([1, 2, 3])).unwrap();
+        engine.set(EffectSpec::Off).unwrap();
+        engine.shutdown();
 
-        tx.send(Command::Set(EffectSpec::Static([1, 2, 3]), None))
-            .unwrap();
-        std::thread::sleep(Duration::from_millis(80));
-        tx.send(Command::Set(EffectSpec::Off, None)).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
-        tx.send(Command::Shutdown).unwrap();
-        let dev = worker.join().unwrap();
-
-        let last = dev.transport().sent.last().expect("packets were sent");
+        let sent = &shared.lock().unwrap().sent;
+        let last = sent.last().expect("packets were sent");
         assert_eq!(last[1], bragi::command::SET);
         assert_eq!(last[2], bragi::property::MODE);
+    }
+
+    #[test]
+    fn reattaches_after_off() {
+        let (engine, _shared, opens) = fake_engine();
+        engine.set(EffectSpec::Rainbow).unwrap();
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        engine.set(EffectSpec::Off).unwrap();
+        engine.set(EffectSpec::Static([1, 2, 3])).unwrap();
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn brightness_without_effect_does_not_switch_mode() {
+        let (engine, shared, opens) = fake_engine();
+        engine.brightness(2).unwrap();
+        let sent = &shared.lock().unwrap().sent;
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        // The scripted device acknowledges fine brightness (0x02), so the
+        // probe plus one SET should be all that is sent.
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1][1], bragi::command::SET);
+        assert_eq!(sent[1][2], bragi::property::BRIGHTNESS);
+        assert_eq!(sent[1][3], 0);
+        assert_eq!(u16::from_le_bytes([sent[1][4], sent[1][5]]), 667);
+        assert_eq!(engine.current(), "off");
+        assert!(engine.brightness(4).is_err());
+        engine.shutdown();
     }
 }
