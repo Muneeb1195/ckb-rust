@@ -57,7 +57,18 @@ impl<T: Transport> BragiDevice<T> {
     }
 
     fn exchange(&mut self, request: Vec<u8>) -> Result<Vec<u8>, Error> {
-        Ok(self.transport.transfer(&request)?)
+        self.transport.send(&request)?;
+        // The IN endpoint interleaves command responses with input events
+        // (key presses). Skip anything that doesn't echo our command byte.
+        for _ in 0..16 {
+            let response = self.transport.recv(request.len())?;
+            if response.len() > 2 && response[1] == request[1] {
+                return Ok(response);
+            }
+        }
+        Err(Error::Transport(TransportError(
+            "no matching response from device".into(),
+        )))
     }
 
     /// Read a property (BRAGI_GET).
@@ -144,6 +155,19 @@ mod tests {
             dev.get(bragi::property::ANGLE_SNAP),
             Err(Error::Device(DeviceError(0x05)))
         );
+    }
+
+    #[test]
+    fn exchange_skips_input_events() {
+        let req = Codec::jumbo().get(bragi::property::MODE);
+        let mut event = vec![0u8; req.len()];
+        event[1] = 0x01; // an input event, not our command
+        let mut real = vec![0u8; req.len()];
+        real[1] = bragi::command::GET;
+        real[3] = 1;
+        let fake = FakeTransport::new(vec![event, real]);
+        let mut dev = BragiDevice::new(fake);
+        assert_eq!(dev.get(bragi::property::MODE).unwrap(), 1);
     }
 
     #[test]

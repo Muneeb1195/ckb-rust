@@ -275,6 +275,7 @@ fn run<T: Transport>(
     let start = Instant::now();
     let mut active: Option<Active> = None;
     let mut effect: Option<Box<dyn Effect>> = None;
+    let mut errors: u32 = 0;
 
     'outer: loop {
         // Drain pending commands.
@@ -306,8 +307,15 @@ fn run<T: Transport>(
             } else {
                 bragi::lighting_payload(&colors)
             };
-            if dev.write(bragi::handle::LIGHTING, &payload).is_err() {
-                break;
+            match dev.write(bragi::handle::LIGHTING, &payload) {
+                Ok(()) => errors = 0,
+                Err(e) => {
+                    // A transient USB hiccup must not kill the engine.
+                    if errors == 0 || errors.is_multiple_of(150) {
+                        eprintln!("engine: frame write failed ({errors}): {e:?}");
+                    }
+                    errors += 1;
+                }
             }
             std::thread::sleep(FRAME);
         } else {

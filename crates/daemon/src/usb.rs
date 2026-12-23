@@ -98,11 +98,15 @@ impl UsbTransport {
 }
 
 impl Transport for UsbTransport {
-    fn transfer(&mut self, packet: &[u8]) -> Result<Vec<u8>, TransportError> {
+    fn send(&mut self, packet: &[u8]) -> Result<(), TransportError> {
         self.handle
             .write_interrupt(self.ep_out, packet, self.timeout)
             .map_err(io)?;
-        let mut response = vec![0u8; packet.len()];
+        Ok(())
+    }
+
+    fn recv(&mut self, len: usize) -> Result<Vec<u8>, TransportError> {
+        let mut response = vec![0u8; len];
         let n = self
             .handle
             .read_interrupt(self.ep_in, &mut response, self.timeout)
