@@ -75,6 +75,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    // Claim the D-Bus name first: a second daemon must fail here instead of
+    // silently losing the device race later. No REPLACE_EXISTING: never steal
+    // the name from a running instance.
+    let conn = zbus::Connection::session().await?;
+    let reply = conn
+        .request_name_with_flags("org.ckb.Daemon", zbus::fdo::RequestNameFlags::DoNotQueue.into())
+        .await?;
+    if reply != zbus::fdo::RequestNameReply::PrimaryOwner {
+        return Err(format!("another ckb-daemon is already running ({reply:?})").into());
+    }
+
     // Optional effect engine: owns the device on a worker thread.
     let mut engine = None;
     if args.iter().any(|a| a == "--engine") {
@@ -89,11 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         attached.iter().map(|e| DeviceInfo::from(*e)).collect(),
         engine.clone(),
     );
-    let _conn = zbus::connection::Builder::session()?
-        .name("org.ckb.Daemon")?
-        .serve_at("/org/ckb/Daemon", manager)?
-        .build()
-        .await?;
+    conn.object_server().at("/org/ckb/Daemon", manager).await?;
     println!("ckb-daemon listening on org.ckb.Daemon");
 
     // Graceful shutdown so the engine can restore the keyboard's mode.

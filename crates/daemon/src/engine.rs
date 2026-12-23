@@ -179,10 +179,8 @@ fn run<T: Transport>(
     current: Arc<Mutex<String>>,
 ) {
     let previous_mode = dev.get(bragi::property::MODE).ok().map(|m| m as u16);
-    if dev
-        .set(bragi::property::MODE, bragi::mode::SOFTWARE)
-        .is_err()
-    {
+    if let Err(e) = dev.set(bragi::property::MODE, bragi::mode::SOFTWARE) {
+        eprintln!("engine: failed to switch to software mode: {e:?}");
         return;
     }
     println!("engine: mode {previous_mode:?} -> software");
@@ -205,10 +203,16 @@ fn run<T: Transport>(
                     );
                     true
                 }
-                Err(_) => false,
+                Err(e) => {
+                    eprintln!("engine: alt lighting handle failed: {e:?}");
+                    false
+                }
             }
         }
-        Err(_) => false,
+        Err(e) => {
+            eprintln!("engine: lighting handle failed: {e:?}");
+            false
+        }
     };
 
     if opened {
