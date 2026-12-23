@@ -80,7 +80,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the name from a running instance.
     let conn = zbus::Connection::session().await?;
     let reply = conn
-        .request_name_with_flags("org.ckb.Daemon", zbus::fdo::RequestNameFlags::DoNotQueue.into())
+        .request_name_with_flags(
+            "org.ckb.Daemon",
+            zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+        )
         .await?;
     if reply != zbus::fdo::RequestNameReply::PrimaryOwner {
         return Err(format!("another ckb-daemon is already running ({reply:?})").into());
