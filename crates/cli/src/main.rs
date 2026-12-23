@@ -12,9 +12,35 @@ use zbus::proxy;
 trait Daemon {
     async fn list_devices(&self) -> zbus::Result<Vec<(String, String, String, String)>>;
     async fn device_count(&self) -> zbus::Result<u32>;
+    async fn active_device(&self) -> zbus::Result<String>;
+    async fn set_active_device(&self, id: &str) -> zbus::Result<String>;
     async fn set_effect(&self, spec: &str) -> zbus::Result<String>;
     async fn current_effect(&self) -> zbus::Result<String>;
     async fn set_brightness(&self, level: u8) -> zbus::Result<()>;
+    async fn current_brightness(&self) -> zbus::Result<u8>;
+    async fn set_brightness_percent(&self, pct: u8) -> zbus::Result<()>;
+    async fn current_brightness_percent(&self) -> zbus::Result<u8>;
+    async fn device_details(&self) -> zbus::Result<(u32, u32, u8)>;
+    async fn set_poll_rate(&self, hz: u32) -> zbus::Result<()>;
+    async fn battery_status(&self) -> zbus::Result<(u8, u8)>;
+    async fn get_win_lock(&self) -> zbus::Result<bool>;
+    async fn set_win_lock(&self, locked: bool) -> zbus::Result<()>;
+    async fn get_keymap(&self) -> zbus::Result<String>;
+    async fn get_bindings(&self) -> zbus::Result<String>;
+    async fn set_binding(&self, key_id: &str, action_json: &str) -> zbus::Result<()>;
+    async fn clear_binding(&self, key_id: &str) -> zbus::Result<()>;
+    async fn set_wheel_mode(&self, mode: &str) -> zbus::Result<()>;
+    async fn list_profiles(&self) -> zbus::Result<Vec<(String, String, u8)>>;
+    async fn save_profile(&self, name: &str, spec: &str, brightness: u8) -> zbus::Result<String>;
+    async fn delete_profile(&self, name: &str) -> zbus::Result<()>;
+    async fn apply_profile(&self, name: &str) -> zbus::Result<String>;
+    async fn import_ckb_profile(&self, name: &str, contents: &str) -> zbus::Result<String>;
+}
+
+const POLL_RATES: [u32; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
+
+fn poll_hz(index: u8) -> Option<u32> {
+    POLL_RATES.get(usize::from(index).checked_sub(1)?).copied()
 }
 
 fn usage() {
@@ -22,12 +48,34 @@ fn usage() {
         "usage: ckb <command>
 
 commands:
-  list                     list attached supported devices (default)
-  count                    number of attached devices
-  effect [spec]            set an effect (off, rainbow, static:#rrggbb, breathing:#rrggbb)
-                           or print the current one
-  brightness <0-3>         set hardware brightness
-  help                     show this help"
+  list                         list attached supported devices (default)
+  count                        number of attached devices
+  use <vid:pid>                select active device when multiple are attached
+  effect [spec]                set an effect or print the current one
+                               effects: off, rainbow[:speed], static:#rrggbb,
+                               breathing:#rrggbb[:speed], wave:#rrggbb[:speed],
+                               gradient:#a-#b, pulse:#rrggbb[:speed],
+                               comet:#rrggbb[:speed], visor:#a-#b[:speed],
+                               raindrops:#rrggbb[:speed],
+                               reactive:#base-#flash[:speed],
+                               ripple:#base-#flash[:speed], audio[:#low-#high],
+                               perkey:w=#ff0000;a=#00ff00, screen, thermal, load,
+                               or a composite like 'rainbow@100,static:#ff0000@100~add|@wasd'
+  brightness [0-3|0%-100%]     set or print hardware brightness
+  winlock [on|off]             get or set Win-Lock state
+  wheel [mode]                 set Control Wheel mode (volume|brightness|scroll|track|zoom)
+  bindings                     print saved key bindings JSON
+  bind <key> <action>          bind key (clear|disable|cycle-profile|profile:<n>|key:<code>)
+  info                         device firmware, mode, brightness, polling rate
+  keymap                       print active device keymap summary
+  pollrate [hz]                set (125..8000) or print polling rate
+  profiles                     list saved profiles
+  profile save <name> [spec] [brightness]
+                               save current look (or the given spec/brightness)
+  profile apply <name>         apply a saved profile
+  profile import <name> <file> import a ckb-next .ckb profile
+  profile delete <name>        delete a saved profile
+  help                         show this help"
     );
 }
 
@@ -54,6 +102,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         "count" => println!("{}", connect().await?.device_count().await?),
+        "use" => {
+            let id = args.get(1).ok_or("usage: ckb use <vid:pid>")?;
+            println!("{}", connect().await?.set_active_device(id).await?);
+        }
         "effect" => {
             let proxy = connect().await?;
             match args.get(1) {
@@ -62,11 +114,188 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         "brightness" => {
-            let level: u8 = args
-                .get(1)
-                .and_then(|s| s.parse().ok())
-                .ok_or("usage: ckb brightness <0-3>")?;
-            connect().await?.set_brightness(level).await?;
+            let proxy = connect().await?;
+            match args.get(1) {
+                Some(raw) => {
+                    if let Some(pct_str) = raw.strip_suffix('%') {
+                        let pct: u8 = pct_str
+                            .parse()
+                            .map_err(|_| "usage: ckb brightness <0-3|0%-100%>")?;
+                        proxy.set_brightness_percent(pct).await?;
+                        println!("{pct}%");
+                    } else {
+                        let level: u8 = raw
+                            .parse()
+                            .map_err(|_| "usage: ckb brightness <0-3|0%-100%>")?;
+                        proxy.set_brightness(level).await?;
+                        println!("{level}");
+                    }
+                }
+                None => println!("{}%", proxy.current_brightness_percent().await?),
+            }
+        }
+        "wheel" => {
+            let proxy = connect().await?;
+            match args.get(1) {
+                Some(mode) => {
+                    proxy.set_wheel_mode(mode).await?;
+                    println!("{mode}");
+                }
+                None => println!("{}", proxy.get_bindings().await?),
+            }
+        }
+        "bindings" => {
+            println!("{}", connect().await?.get_bindings().await?);
+        }
+        "bind" => {
+            let key = args.get(1).ok_or("usage: ckb bind <key> <action>")?;
+            let action_str = args.get(2).ok_or("usage: ckb bind <key> <action>")?;
+            let proxy = connect().await?;
+            if action_str == "clear" || action_str == "default" {
+                proxy.clear_binding(key).await?;
+                println!("cleared {key}");
+            } else {
+                let json = if action_str == "disable" {
+                    r#"{"type":"disabled"}"#.to_string()
+                } else if action_str == "cycle-profile" {
+                    r#"{"type":"cycle_profile"}"#.to_string()
+                } else if let Some(name) = action_str.strip_prefix("profile:") {
+                    format!(r#"{{"type":"switch_profile","name":"{}"}}"#, name.replace('"', ""))
+                } else if let Some(code_str) = action_str.strip_prefix("key:") {
+                    let code: u16 = code_str.parse().map_err(|_| "key code must be a u16")?;
+                    format!(r#"{{"type":"key","code":{code}}}"#)
+                } else {
+                    return Err("unknown action (use clear|disable|cycle-profile|profile:<n>|key:<code>)".into());
+                };
+                proxy.set_binding(key, &json).await?;
+                println!("bound {key} -> {action_str}");
+            }
+        }
+        "info" => {
+            let proxy = connect().await?;
+            let (app, bld, rate) = proxy.device_details().await?;
+            let effect = proxy.current_effect().await?;
+            let brightness = proxy.current_brightness_percent().await?;
+            let (bat, _status) = proxy.battery_status().await.unwrap_or((0, 0));
+            println!("firmware:   0x{app:04x}");
+            println!("bootloader: 0x{bld:04x}");
+            println!(
+                "pollrate:   {}",
+                poll_hz(rate)
+                    .map(|hz| format!("{hz} Hz"))
+                    .unwrap_or_else(|| format!("index {rate}"))
+            );
+            println!("brightness: {brightness}%");
+            if bat > 0 {
+                println!("battery:    {bat}%");
+            }
+            println!(
+                "mode:       {}",
+                if effect == "off" || effect.is_empty() {
+                    "hardware"
+                } else {
+                    "software"
+                }
+            );
+            println!("effect:     {effect}");
+        }
+        "winlock" => {
+            let proxy = connect().await?;
+            match args.get(1).map(String::as_str) {
+                Some("on") | Some("1") | Some("true") => {
+                    proxy.set_win_lock(true).await?;
+                    println!("on");
+                }
+                Some("off") | Some("0") | Some("false") => {
+                    proxy.set_win_lock(false).await?;
+                    println!("off");
+                }
+                None => println!("{}", if proxy.get_win_lock().await? { "on" } else { "off" }),
+                _ => {
+                    eprintln!("usage: ckb winlock [on|off]");
+                    std::process::exit(2);
+                }
+            }
+        }
+        "keymap" => {
+            let json = connect().await?.get_keymap().await?;
+            if json.is_empty() {
+                println!("no keymap available for active device");
+            } else {
+                println!("{json}");
+            }
+        }
+        "pollrate" => {
+            let proxy = connect().await?;
+            match args.get(1) {
+                Some(hz) => {
+                    let hz: u32 = hz.parse().map_err(|_| "usage: ckb pollrate <hz>")?;
+                    proxy.set_poll_rate(hz).await?;
+                    println!("{hz} Hz");
+                }
+                None => {
+                    let (_, _, rate) = proxy.device_details().await?;
+                    match poll_hz(rate) {
+                        Some(hz) => println!("{hz} Hz"),
+                        None => println!("index {rate}"),
+                    }
+                }
+            }
+        }
+        "profiles" => {
+            let profiles = connect().await?.list_profiles().await?;
+            if profiles.is_empty() {
+                println!("no saved profiles");
+            }
+            for (name, effect, brightness) in profiles {
+                println!("{name}\t{brightness}\t{effect}");
+            }
+        }
+        "profile" => {
+            let sub = args.get(1).map(String::as_str).unwrap_or("");
+            let proxy = connect().await?;
+            match sub {
+                "save" => {
+                    let name = args
+                        .get(2)
+                        .ok_or("usage: ckb profile save <name> [spec] [brightness]")?;
+                    let spec = match args.get(3) {
+                        Some(spec) => spec.clone(),
+                        None => proxy.current_effect().await?,
+                    };
+                    let brightness = match args.get(4) {
+                        Some(b) => b.parse::<u8>().map_err(|_| "brightness must be 0-3")?,
+                        None => proxy.current_brightness().await?,
+                    };
+                    let effect = proxy.save_profile(name, &spec, brightness).await?;
+                    println!("saved '{name}': {effect} (brightness {brightness})");
+                }
+                "apply" => {
+                    let name = args.get(2).ok_or("usage: ckb profile apply <name>")?;
+                    let effect = proxy.apply_profile(name).await?;
+                    println!("{effect}");
+                }
+                "import" => {
+                    let name = args
+                        .get(2)
+                        .ok_or("usage: ckb profile import <name> <file.ckb>")?;
+                    let path = args
+                        .get(3)
+                        .ok_or("usage: ckb profile import <name> <file.ckb>")?;
+                    let contents = std::fs::read_to_string(path)?;
+                    let effect = proxy.import_ckb_profile(name, &contents).await?;
+                    println!("imported '{name}': {effect}");
+                }
+                "delete" => {
+                    let name = args.get(2).ok_or("usage: ckb profile delete <name>")?;
+                    proxy.delete_profile(name).await?;
+                    println!("deleted '{name}'");
+                }
+                _ => {
+                    eprintln!("usage: ckb profile <save|apply|delete> ...");
+                    std::process::exit(2);
+                }
+            }
         }
         "help" | "--help" | "-h" => usage(),
         other => {

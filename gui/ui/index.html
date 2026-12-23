@@ -8,59 +8,462 @@
     <script defer src="main.js"></script>
   </head>
   <body>
-    <aside class="sidebar">
-      <div class="brand"><span class="dot"></span>ckb</div>
-      <nav>
-        <button class="nav active" data-section="lighting">Lighting</button>
-        <button class="nav" data-section="devices">Devices</button>
-      </nav>
-      <div class="status" id="status">connecting…</div>
-    </aside>
-
-    <main>
-      <section id="lighting">
-        <h1>Lighting</h1>
-        <p class="sub">Pick an effect, tune the color, set brightness.</p>
-
-        <div class="card">
-          <h2>Effect</h2>
-          <div class="chips" id="effects">
-            <button class="chip" data-spec="off">Off</button>
-            <button class="chip active" data-spec="rainbow">Rainbow</button>
-            <button class="chip" data-spec="breathing:#4f8cff">Breathing</button>
-            <button class="chip" data-spec="wave:#4f8cff">Wave</button>
-            <button class="chip" data-spec="gradient:#ff004d-#4f8cff">Gradient</button>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="5" width="19" height="14" rx="3" />
+              <path d="M6.5 9.5h1M10 9.5h1M13.5 9.5h1M17 9.5h.5M6.5 13h1M10 13h1M13.5 13h1M17 13h.5M8 16h8" />
+            </svg>
           </div>
-
-          <div class="row">
-            <label for="color">Color</label>
-            <input type="color" id="color" value="#4f8cff" />
-            <button class="ghost" id="apply-color">Apply static</button>
-          </div>
-
-          <div class="row">
-            <label for="brightness">Brightness</label>
-            <input type="range" id="brightness" min="0" max="3" step="1" value="3" />
-          </div>
-
-          <div class="row">
-            <label for="layers">Layers</label>
-            <input type="text" id="layers" placeholder="rainbow@60,breathing:#ff0000@40" />
-            <button class="ghost" id="apply-layers">Apply</button>
+          <div class="brand-text">
+            <strong>ckb</strong>
+            <span>parity</span>
           </div>
         </div>
 
-        <div class="card">
-          <h2>Now showing</h2>
-          <code id="current">–</code>
-        </div>
-      </section>
+        <nav class="nav-list">
+          <button class="nav active" data-section="lighting">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M5.6 18.4L7 17M17 7l1.4-1.4" />
+              <circle cx="12" cy="12" r="4" />
+            </svg>
+            <span>Lighting</span>
+          </button>
+          <button class="nav" data-section="keys">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="6" width="18" height="12" rx="2.5" />
+              <path d="M7 10h2M11 10h2M15 10h2M7 14h10" />
+            </svg>
+            <span>Keys</span>
+          </button>
+          <button class="nav" data-section="profiles">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l9 5-9 5-9-5 9-5z" />
+              <path d="M3 13l9 5 9-5" />
+              <path d="M3 17l9 5 9-5" opacity=".55" />
+            </svg>
+            <span>Profiles</span>
+          </button>
+          <button class="nav" data-section="device">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="3" />
+              <path d="M7 8h.01M11 8h.01M15 8h.01M7 12h.01M11 12h.01M15 12h.01M8 16h8" />
+            </svg>
+            <span>Device</span>
+          </button>
+        </nav>
 
-      <section id="devices" hidden>
-        <h1>Devices</h1>
-        <p class="sub">Everything the daemon currently sees.</p>
-        <div id="device-list" class="device-list"></div>
-      </section>
-    </main>
+        <div class="sidebar-spacer"></div>
+
+        <div class="side-device" id="side-device">
+          <div class="side-device-dot"></div>
+          <div class="side-device-text">
+            <strong id="side-device-name">No device</strong>
+            <span id="side-device-id">waiting for daemon…</span>
+          </div>
+        </div>
+
+        <div class="status" id="status">
+          <span class="status-dot"></span>
+          <span id="status-text">Connecting…</span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <h1 id="page-title">Lighting</h1>
+            <p id="page-subtitle">Design how your keyboard glows.</p>
+          </div>
+          <div class="topbar-actions">
+            <span class="mode-badge hardware" id="mode-badge">Hardware mode</span>
+            <button class="icon-btn" id="refresh-btn" title="Refresh" aria-label="Refresh">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 11a8 8 0 10-2.3 5.7" />
+                <path d="M20 4v7h-7" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="pages">
+          <!-- ───────────────────────── Lighting ───────────────────────── -->
+          <section class="page active" id="section-lighting">
+            <div class="card preview-card hero-canvas-card">
+              <div class="card-head">
+                <div class="canvas-head-left">
+                  <h2>Keyboard</h2>
+                  <div class="segmented compact" id="lighting-mode-toggle" role="tablist" aria-label="Lighting mode">
+                    <button class="seg-btn active" data-mode="effects" type="button">Effects</button>
+                    <button class="seg-btn" data-mode="perkey" type="button">Per-Key</button>
+                  </div>
+                </div>
+                <div class="canvas-head-right">
+                  <span class="selection-badge hidden" id="selection-count">0 selected</span>
+                  <span class="pill" id="current-pill">Off</span>
+                </div>
+              </div>
+
+              <div class="preview-stage hero-stage">
+                <div class="keyboard-wrap preview-off" id="keyboard-wrap">
+                  <div class="keyboard" id="keyboard"></div>
+                  <div class="kb-sheen"></div>
+                  <div class="marquee hidden" id="marquee"></div>
+                </div>
+              </div>
+
+              <!-- Per-Key paint & selection toolbar (visible in Per-Key mode) -->
+              <div class="perkey-toolbar hidden" id="perkey-toolbar">
+                <div class="zone-chips" id="zone-chips">
+                  <span class="toolbar-label">Select</span>
+                  <button class="chip" data-zone="all" type="button">All</button>
+                  <button class="chip" data-zone="wasd" type="button">WASD</button>
+                  <button class="chip" data-zone="arrows" type="button">Arrows</button>
+                  <button class="chip" data-zone="function" type="button">F-Keys</button>
+                  <button class="chip" data-zone="numpad" type="button">Numpad</button>
+                  <button class="chip" data-zone="macro" type="button">G-Keys</button>
+                  <button class="chip" data-zone="edge" type="button">LightEdge</button>
+                  <button class="chip" data-zone="logo" type="button">Logo</button>
+                  <button class="chip ghost" data-zone="none" type="button">None</button>
+                </div>
+                <div class="paint-row">
+                  <div class="paint-color-group">
+                    <input type="color" id="paint-color" value="#4f8cff" title="Paint color" />
+                    <div class="swatches" id="paint-swatches">
+                      <button class="swatch-btn" data-color="#4f8cff" style="--sw:#4f8cff" title="Blue" type="button"></button>
+                      <button class="swatch-btn" data-color="#00e5ff" style="--sw:#00e5ff" title="Cyan" type="button"></button>
+                      <button class="swatch-btn" data-color="#3ddc97" style="--sw:#3ddc97" title="Mint" type="button"></button>
+                      <button class="swatch-btn" data-color="#ffd23f" style="--sw:#ffd23f" title="Amber" type="button"></button>
+                      <button class="swatch-btn" data-color="#ff6b35" style="--sw:#ff6b35" title="Orange" type="button"></button>
+                      <button class="swatch-btn" data-color="#ff4d8d" style="--sw:#ff4d8d" title="Pink" type="button"></button>
+                      <button class="swatch-btn" data-color="#8a6bff" style="--sw:#8a6bff" title="Violet" type="button"></button>
+                      <button class="swatch-btn" data-color="#ffffff" style="--sw:#ffffff" title="White" type="button"></button>
+                    </div>
+                  </div>
+                  <div class="paint-actions">
+                    <button class="btn ghost sm" id="brush-toggle" type="button" title="Paint directly while clicking or dragging">Brush: Off</button>
+                    <button class="btn primary sm" id="paint-fill" type="button">Fill selected</button>
+                    <button class="btn ghost sm" id="paint-erase" type="button">Erase</button>
+                    <button class="btn ghost sm" id="paint-clear" type="button">Clear all</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="preview-meta">
+                <span>Now showing</span>
+                <code id="current-effect">off</code>
+              </div>
+            </div>
+
+            <div class="card gallery-card" id="effects-panel">
+              <div class="card-head">
+                <div>
+                  <h2>Effects</h2>
+                  <p class="hint">Choose a look for your keyboard</p>
+                </div>
+                <span class="count-pill">16 looks</span>
+              </div>
+              <div class="fx-grid" id="fx-grid"></div>
+            </div>
+
+            <div class="controls-grid">
+              <div class="card tune-card">
+                <div class="card-head">
+                  <div>
+                    <h2>Tune</h2>
+                    <p class="hint" id="tune-hint">Adjust the selected effect</p>
+                  </div>
+                  <button class="text-btn" id="reset-tune">Reset</button>
+                </div>
+                <div class="control-list">
+                  <div class="control-row" id="row-color1">
+                    <label for="color1">Primary color</label>
+                    <div class="color-field">
+                      <input type="color" id="color1" value="#4f8cff" />
+                      <input type="text" id="color1-hex" class="hex-input" value="#4f8cff" maxlength="7" spellcheck="false" />
+                    </div>
+                  </div>
+                  <div class="control-row" id="row-color2">
+                    <label for="color2">Secondary color</label>
+                    <div class="color-field">
+                      <input type="color" id="color2" value="#ff4d8d" />
+                      <input type="text" id="color2-hex" class="hex-input" value="#ff4d8d" maxlength="7" spellcheck="false" />
+                    </div>
+                  </div>
+                  <div class="control-row" id="row-speed">
+                    <label for="speed" id="speed-label">Speed</label>
+                    <div class="slider-field">
+                      <input type="range" id="speed" min="0.05" max="1.5" step="0.05" value="0.2" />
+                      <output id="speed-value">0.20</output>
+                    </div>
+                  </div>
+                  <div class="control-row brightness-row">
+                    <label for="brightness-slider">Brightness</label>
+                    <div class="slider-field">
+                      <input type="range" id="brightness-slider" min="0" max="100" step="1" value="100" />
+                      <output id="brightness-value">100%</output>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card layers-card">
+                <div class="card-head">
+                  <div>
+                    <h2>Layers</h2>
+                    <p class="hint">Blend effects globally or on a zone/selection</p>
+                  </div>
+                  <button class="text-btn" id="add-layer">+ Add layer</button>
+                </div>
+                <div class="layers-list" id="layers-list"></div>
+                <div class="empty-layers" id="empty-layers">
+                  <span>No layers yet.</span>
+                  <span>Combine e.g. Rainbow + Static Red on WASD.</span>
+                </div>
+                <div class="card-foot">
+                  <button class="btn primary" id="apply-layers" disabled>Apply mix</button>
+                  <button class="btn ghost" id="clear-layers" disabled>Clear</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ───────────────────────── Keys & Macros ───────────────────────── -->
+          <section class="page" id="section-keys">
+            <div class="card poll-card">
+              <div class="card-head">
+                <div>
+                  <h2>Control Wheel</h2>
+                  <p class="hint">Press the center button on the keyboard to cycle, or pick a mode here</p>
+                </div>
+                <span class="pill accent" id="wheel-current">Volume</span>
+              </div>
+              <div class="segmented wide" id="wheel-modes">
+                <button class="seg-btn" data-mode="volume" type="button">Volume</button>
+                <button class="seg-btn" data-mode="brightness" type="button">Brightness</button>
+                <button class="seg-btn" data-mode="scroll" type="button">Scroll</button>
+                <button class="seg-btn" data-mode="track" type="button">Track</button>
+                <button class="seg-btn" data-mode="zoom" type="button">Zoom</button>
+              </div>
+            </div>
+
+            <div class="card keys-editor-card">
+              <div class="card-head">
+                <div>
+                  <h2>Key Remapping &amp; Macros</h2>
+                  <p class="hint">Select a macro or special key to customize its action</p>
+                </div>
+                <span class="pill" id="bind-selected-pill">G1</span>
+              </div>
+
+              <div class="zone-chips bind-key-pills" id="bind-key-pills">
+                <button class="chip active" data-bind-key="g1" type="button">G1</button>
+                <button class="chip" data-bind-key="g2" type="button">G2</button>
+                <button class="chip" data-bind-key="g3" type="button">G3</button>
+                <button class="chip" data-bind-key="g4" type="button">G4</button>
+                <button class="chip" data-bind-key="g5" type="button">G5</button>
+                <button class="chip" data-bind-key="g6" type="button">G6</button>
+                <button class="chip" data-bind-key="profswitch" type="button">Profile</button>
+                <button class="chip" data-bind-key="light" type="button">Light</button>
+                <button class="chip" data-bind-key="lock" type="button">Win-Lock</button>
+                <button class="chip" data-bind-key="ctrlwheelb" type="button">Wheel Btn</button>
+              </div>
+
+              <div class="control-list bind-form">
+                <div class="control-row">
+                  <label for="bind-action-type">Action</label>
+                  <select id="bind-action-type">
+                    <option value="default">Default (built-in)</option>
+                    <option value="key">Key / Shortcut</option>
+                    <option value="macro">Macro sequence</option>
+                    <option value="switch_profile">Switch profile</option>
+                    <option value="cycle_profile">Cycle profiles</option>
+                    <option value="brightness_step">Brightness step</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </div>
+
+                <div class="control-row hidden" id="bind-row-key">
+                  <label>Shortcut</label>
+                  <div class="capture-field">
+                    <button class="btn ghost sm" id="bind-capture-btn" type="button">Press keys…</button>
+                    <span class="mono capture-preview" id="bind-capture-preview">None</span>
+                  </div>
+                </div>
+
+                <div class="control-row hidden" id="bind-row-macro">
+                  <label>Macro</label>
+                  <div class="capture-field">
+                    <button class="btn ghost sm" id="macro-record-btn" type="button">Record macro</button>
+                    <button class="btn ghost sm" id="macro-clear-btn" type="button">Clear</button>
+                    <span class="hint" id="macro-summary">0 steps</span>
+                  </div>
+                </div>
+
+                <div class="control-row hidden" id="bind-row-profile">
+                  <label for="bind-profile-select">Profile</label>
+                  <select id="bind-profile-select"></select>
+                </div>
+
+                <div class="control-row hidden" id="bind-row-brightness">
+                  <label for="bind-brightness-delta">Step (%)</label>
+                  <input type="number" id="bind-brightness-delta" min="-100" max="100" step="5" value="10" class="hex-input" />
+                </div>
+              </div>
+
+              <div class="card-foot">
+                <button class="btn primary" id="bind-save-btn" type="button">Save binding</button>
+                <button class="btn ghost" id="bind-reset-btn" type="button">Reset key</button>
+              </div>
+            </div>
+
+            <div class="card list-card">
+              <div class="card-head">
+                <div>
+                  <h2>Active bindings</h2>
+                  <p class="hint">Saved custom actions applied automatically in software mode</p>
+                </div>
+              </div>
+              <div class="device-list" id="bindings-list"></div>
+            </div>
+          </section>
+
+          <!-- ───────────────────────── Profiles ───────────────────────── -->
+          <section class="page" id="section-profiles">
+            <div class="card save-card">
+              <div class="card-head">
+                <div>
+                  <h2>Save current look</h2>
+                  <p class="hint">Store the active effect and brightness as a reusable profile</p>
+                </div>
+              </div>
+              <div class="save-row">
+                <input type="text" id="profile-name" placeholder="Profile name, e.g. Evening" maxlength="48" />
+                <button class="btn primary" id="save-profile">Save profile</button>
+                <button class="btn ghost" id="import-ckb-btn" type="button">Import .ckb</button>
+                <input type="file" id="import-ckb-file" accept=".ckb,.txt,.ini" class="hidden" />
+              </div>
+              <div class="save-summary">
+                <div><span>Effect</span><code id="save-effect">off</code></div>
+                <div><span>Brightness</span><strong id="save-brightness">High</strong></div>
+              </div>
+            </div>
+
+            <div class="section-head">
+              <h2>Saved profiles</h2>
+              <span class="hint" id="profile-count"></span>
+            </div>
+            <div class="profiles-grid" id="profiles-list"></div>
+            <div class="empty-state card" id="profiles-empty">
+              <div class="empty-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3l9 5-9 5-9-5 9-5z" />
+                  <path d="M3 13l9 5 9-5" />
+                </svg>
+              </div>
+              <strong>No profiles saved yet</strong>
+              <span>Set up a lighting look you like, then save it here.</span>
+            </div>
+          </section>
+
+          <!-- ───────────────────────── Device ───────────────────────── -->
+          <section class="page" id="section-device">
+            <div class="card device-hero">
+              <div class="device-art">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="1.8" y="5.5" width="20.4" height="13" rx="2.6" />
+                  <path d="M5.4 9.3h.01M8.7 9.3h.01M12 9.3h.01M15.3 9.3h.01M18.6 9.3h.01M5.4 12.3h.01M8.7 12.3h.01M12 12.3h.01M15.3 12.3h.01M18.6 12.3h.01M7.5 15.3h9" />
+                </svg>
+              </div>
+              <div class="device-headline">
+                <span class="eyebrow">Active device</span>
+                <h2 id="dev-name">No device detected</h2>
+                <div class="device-sub">
+                  <span class="mono" id="dev-id">—</span>
+                  <span class="dot-sep">·</span>
+                  <span id="dev-protocol">—</span>
+                </div>
+              </div>
+              <span class="mode-badge hardware" id="dev-mode">Hardware mode</span>
+            </div>
+
+            <div class="stats-grid">
+              <div class="card stat">
+                <span class="stat-label">Firmware</span>
+                <strong id="stat-fw">—</strong>
+                <small>Application</small>
+              </div>
+              <div class="card stat">
+                <span class="stat-label">Bootloader</span>
+                <strong id="stat-bld">—</strong>
+                <small>Recovery image</small>
+              </div>
+              <div class="card stat">
+                <span class="stat-label">Lighting</span>
+                <strong id="stat-mode">Hardware</strong>
+                <small id="stat-effect">Off</small>
+              </div>
+              <div class="card stat">
+                <span class="stat-label">Brightness</span>
+                <strong id="stat-bright">High</strong>
+                <small>Level 3 of 3</small>
+              </div>
+              <div class="card stat hidden" id="stat-battery-card">
+                <span class="stat-label">Battery</span>
+                <strong id="stat-battery">—</strong>
+                <small>Wireless</small>
+              </div>
+            </div>
+
+            <div class="card poll-card">
+              <div class="card-head">
+                <div>
+                  <h2>Win-Lock</h2>
+                  <p class="hint">Disable Windows key state while gaming</p>
+                </div>
+                <div class="segmented compact" id="winlock-toggle">
+                  <button class="seg-btn active" data-locked="false" type="button">Unlocked</button>
+                  <button class="seg-btn" data-locked="true" type="button">Locked</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card poll-card">
+              <div class="card-head">
+                <div>
+                  <h2>Polling rate</h2>
+                  <p class="hint">How often the keyboard reports key presses over USB</p>
+                </div>
+                <span class="pill" id="poll-current">—</span>
+              </div>
+              <div class="segmented wide" id="poll-rates">
+                <button class="seg-btn" data-hz="125">125 Hz</button>
+                <button class="seg-btn" data-hz="250">250 Hz</button>
+                <button class="seg-btn" data-hz="500">500 Hz</button>
+                <button class="seg-btn" data-hz="1000">1000 Hz</button>
+                <button class="seg-btn" data-hz="2000">2000 Hz</button>
+                <button class="seg-btn" data-hz="4000">4000 Hz</button>
+                <button class="seg-btn" data-hz="8000">8000 Hz</button>
+              </div>
+            </div>
+
+            <div class="card list-card">
+              <div class="card-head">
+                <div>
+                  <h2>Attached devices</h2>
+                  <p class="hint">Everything the daemon currently sees</p>
+                </div>
+                <button class="text-btn" id="refresh-devices">Refresh</button>
+              </div>
+              <div class="device-list" id="device-list"></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </body>
 </html>

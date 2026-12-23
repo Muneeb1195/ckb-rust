@@ -8,5 +8,8 @@ description = "Always-on Corsair device driver: USB/HID IO, effect engine, D-Bus
 [dependencies]
 ckb-devices = { path = "../devices" }
 rusb = "0.9"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
 zbus = { version = "5" }

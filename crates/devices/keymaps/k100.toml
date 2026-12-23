@@ -1,0 +1,1872 @@
+# Corsair K100 RGB (ANSI) physical layout and Bragi LED map.
+#
+# LED indices are ported from ckb-next commit e22eaf2f:
+#   src/daemon/keymap.c (keymap_bragi)
+#   src/daemon/keymap_patch.c (k100patch: lock -> LED 114)
+#   src/daemon/led_bragi.c (0-indexed into the 193-LED frame)
+#
+# Coordinates (x, y, w, h) are in standard 1u key units.
+
+name = "k100"
+width = 25.0
+height = 8.4
+leds = 193
+
+# ── LightEdge top bar (22 segments, left to right) ──────────────────────────
+[[keys]]
+id = "topbar1"
+label = ""
+led = 138
+x = 0.65
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar2"
+label = ""
+led = 139
+x = 1.73
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar3"
+label = ""
+led = 140
+x = 2.81
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar4"
+label = ""
+led = 141
+x = 3.89
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar5"
+label = ""
+led = 142
+x = 4.97
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar6"
+label = ""
+led = 143
+x = 6.05
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar7"
+label = ""
+led = 144
+x = 7.13
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar8"
+label = ""
+led = 145
+x = 8.21
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar9"
+label = ""
+led = 146
+x = 9.29
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar10"
+label = ""
+led = 147
+x = 10.37
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar11"
+label = ""
+led = 148
+x = 11.45
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar12"
+label = ""
+led = 149
+x = 12.53
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar13"
+label = ""
+led = 150
+x = 13.61
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar14"
+label = ""
+led = 151
+x = 14.69
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar15"
+label = ""
+led = 152
+x = 15.77
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar16"
+label = ""
+led = 153
+x = 16.85
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar17"
+label = ""
+led = 154
+x = 17.93
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar18"
+label = ""
+led = 155
+x = 19.01
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar19"
+label = ""
+led = 156
+x = 20.09
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar20"
+label = ""
+led = 157
+x = 21.17
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar21"
+label = ""
+led = 158
+x = 22.25
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+[[keys]]
+id = "topbar22"
+label = ""
+led = 159
+x = 23.33
+y = 0.0
+w = 1.04
+h = 0.28
+zone = "edge"
+
+# ── LightEdge left bar (11 segments, top to bottom) ─────────────────────────
+[[keys]]
+id = "leftbar1"
+label = ""
+led = 160
+x = 0.0
+y = 0.45
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar2"
+label = ""
+led = 161
+x = 0.0
+y = 1.17
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar3"
+label = ""
+led = 162
+x = 0.0
+y = 1.89
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar4"
+label = ""
+led = 163
+x = 0.0
+y = 2.61
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar5"
+label = ""
+led = 164
+x = 0.0
+y = 3.33
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar6"
+label = ""
+led = 165
+x = 0.0
+y = 4.05
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar7"
+label = ""
+led = 166
+x = 0.0
+y = 4.77
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar8"
+label = ""
+led = 167
+x = 0.0
+y = 5.49
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar9"
+label = ""
+led = 168
+x = 0.0
+y = 6.21
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar10"
+label = ""
+led = 169
+x = 0.0
+y = 6.93
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "leftbar11"
+label = ""
+led = 170
+x = 0.0
+y = 7.65
+w = 0.28
+h = 0.68
+zone = "edge"
+
+# ── LightEdge right bar (11 segments, top to bottom) ────────────────────────
+[[keys]]
+id = "rightbar1"
+label = ""
+led = 171
+x = 24.72
+y = 0.45
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar2"
+label = ""
+led = 172
+x = 24.72
+y = 1.17
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar3"
+label = ""
+led = 173
+x = 24.72
+y = 1.89
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar4"
+label = ""
+led = 174
+x = 24.72
+y = 2.61
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar5"
+label = ""
+led = 175
+x = 24.72
+y = 3.33
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar6"
+label = ""
+led = 176
+x = 24.72
+y = 4.05
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar7"
+label = ""
+led = 177
+x = 24.72
+y = 4.77
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar8"
+label = ""
+led = 178
+x = 24.72
+y = 5.49
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar9"
+label = ""
+led = 179
+x = 24.72
+y = 6.21
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar10"
+label = ""
+led = 180
+x = 24.72
+y = 6.93
+w = 0.28
+h = 0.68
+zone = "edge"
+
+[[keys]]
+id = "rightbar11"
+label = ""
+led = 181
+x = 24.72
+y = 7.65
+w = 0.28
+h = 0.68
+zone = "edge"
+
+# ── Top header strip: profile, control wheel, light, lock, logo, media ──────
+[[keys]]
+id = "profswitch"
+label = "PR"
+led = 128
+x = 2.0
+y = 0.72
+w = 0.9
+h = 0.65
+zone = "media"
+
+[[keys]]
+id = "ctrlwheelb"
+label = "●"
+led = 137
+x = 3.74
+y = 0.80
+w = 0.44
+h = 0.44
+zone = "wheel"
+
+[[keys]]
+id = "ctrlwheel1"
+label = ""
+led = 189
+x = 4.00
+y = 0.50
+w = 0.24
+h = 0.24
+zone = "wheel"
+
+[[keys]]
+id = "ctrlwheel2"
+label = ""
+led = 182
+x = 4.26
+y = 0.74
+w = 0.24
+h = 0.24
+zone = "wheel"
+
+[[keys]]
+id = "ctrlwheel3"
+label = ""
+led = 183
+x = 4.26
+y = 1.06
+w = 0.24
+h = 0.24
+zone = "wheel"
+
+[[keys]]
+id = "ctrlwheel4"
+label = ""
+led = 184
+x = 4.00
+y = 1.30
+w = 0.24
+h = 0.24
+zone = "wheel"
+
+[[keys]]
+id = "ctrlwheel5"
+label = ""
+led = 185
+x = 3.68
+y = 1.30
+w = 0.24
+h = 0.24
+zone = "wheel"
+
+[[keys]]
+id = "ctrlwheel6"
+label = ""
+led = 186
+x = 3.42
+y = 1.06
+w = 0.24
+h = 0.24
+zone = "wheel"
+
+[[keys]]
+id = "ctrlwheel7"
+label = ""
+led = 187
+x = 3.42
+y = 0.74
+w = 0.24
+h = 0.24
+zone = "wheel"
+
+[[keys]]
+id = "ctrlwheel8"
+label = ""
+led = 188
+x = 3.68
+y = 0.50
+w = 0.24
+h = 0.24
+zone = "wheel"
+
+[[keys]]
+id = "light"
+label = "☀"
+led = 113
+x = 4.95
+y = 0.72
+w = 0.9
+h = 0.65
+zone = "media"
+
+[[keys]]
+id = "lock"
+label = "🔒"
+led = 114
+x = 5.95
+y = 0.72
+w = 0.9
+h = 0.65
+zone = "media"
+
+[[keys]]
+id = "logoleft"
+label = ""
+led = 190
+x = 11.45
+y = 0.78
+w = 0.68
+h = 0.52
+zone = "logo"
+
+[[keys]]
+id = "logo"
+label = "CORSAIR"
+led = 191
+x = 12.18
+y = 0.78
+w = 1.34
+h = 0.52
+zone = "logo"
+
+[[keys]]
+id = "logoright"
+label = ""
+led = 192
+x = 13.57
+y = 0.78
+w = 0.68
+h = 0.52
+zone = "logo"
+
+[[keys]]
+id = "mute"
+label = "Mute"
+led = 102
+x = 19.6
+y = 0.72
+w = 0.95
+h = 0.65
+zone = "media"
+evdev = 113
+
+[[keys]]
+id = "stop"
+label = "■"
+led = 123
+x = 20.8
+y = 0.72
+w = 0.85
+h = 0.65
+zone = "media"
+evdev = 166
+
+[[keys]]
+id = "prev"
+label = "◀◀"
+led = 126
+x = 21.7
+y = 0.72
+w = 0.85
+h = 0.65
+zone = "media"
+evdev = 165
+
+[[keys]]
+id = "play"
+label = "▶‖"
+led = 124
+x = 22.6
+y = 0.72
+w = 0.85
+h = 0.65
+zone = "media"
+evdev = 164
+
+[[keys]]
+id = "next"
+label = "▶▶"
+led = 125
+x = 23.5
+y = 0.72
+w = 0.85
+h = 0.65
+zone = "media"
+evdev = 163
+
+# ── Macro column (G1-G6) ────────────────────────────────────────────────────
+[[keys]]
+id = "g1"
+label = "G1"
+led = 131
+x = 0.65
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "macro"
+
+[[keys]]
+id = "g2"
+label = "G2"
+led = 132
+x = 0.65
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "macro"
+
+[[keys]]
+id = "g3"
+label = "G3"
+led = 133
+x = 0.65
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "macro"
+
+[[keys]]
+id = "g4"
+label = "G4"
+led = 134
+x = 0.65
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "macro"
+
+[[keys]]
+id = "g5"
+label = "G5"
+led = 135
+x = 0.65
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "macro"
+
+[[keys]]
+id = "g6"
+label = "G6"
+led = 136
+x = 0.65
+y = 7.14
+w = 0.95
+h = 0.92
+zone = "macro"
+
+# ── Function row (y = 1.78) ─────────────────────────────────────────────────
+[[keys]]
+id = "esc"
+label = "Esc"
+led = 41
+x = 2.0
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 1
+
+[[keys]]
+id = "f1"
+label = "F1"
+led = 58
+x = 3.55
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 59
+
+[[keys]]
+id = "f2"
+label = "F2"
+led = 59
+x = 4.55
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 60
+
+[[keys]]
+id = "f3"
+label = "F3"
+led = 60
+x = 5.55
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 61
+
+[[keys]]
+id = "f4"
+label = "F4"
+led = 61
+x = 6.55
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 62
+
+[[keys]]
+id = "f5"
+label = "F5"
+led = 62
+x = 8.05
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 63
+
+[[keys]]
+id = "f6"
+label = "F6"
+led = 63
+x = 9.05
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 64
+
+[[keys]]
+id = "f7"
+label = "F7"
+led = 64
+x = 10.05
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 65
+
+[[keys]]
+id = "f8"
+label = "F8"
+led = 65
+x = 11.05
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 66
+
+[[keys]]
+id = "f9"
+label = "F9"
+led = 66
+x = 12.55
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 67
+
+[[keys]]
+id = "f10"
+label = "F10"
+led = 67
+x = 13.55
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 68
+
+[[keys]]
+id = "f11"
+label = "F11"
+led = 68
+x = 14.55
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 87
+
+[[keys]]
+id = "f12"
+label = "F12"
+led = 69
+x = 15.55
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "function"
+evdev = 88
+
+[[keys]]
+id = "prtscn"
+label = "Prt"
+led = 70
+x = 17.35
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 99
+
+[[keys]]
+id = "scroll"
+label = "Scr"
+led = 71
+x = 18.35
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 70
+
+[[keys]]
+id = "pause"
+label = "Pau"
+led = 72
+x = 19.35
+y = 1.78
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 119
+
+# ── Number row (y = 2.98) ───────────────────────────────────────────────────
+[[keys]]
+id = "grave"
+label = "`"
+led = 53
+x = 2.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 41
+
+[[keys]]
+id = "1"
+label = "1"
+led = 30
+x = 3.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 2
+
+[[keys]]
+id = "2"
+label = "2"
+led = 31
+x = 4.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 3
+
+[[keys]]
+id = "3"
+label = "3"
+led = 32
+x = 5.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 4
+
+[[keys]]
+id = "4"
+label = "4"
+led = 33
+x = 6.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 5
+
+[[keys]]
+id = "5"
+label = "5"
+led = 34
+x = 7.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 6
+
+[[keys]]
+id = "6"
+label = "6"
+led = 35
+x = 8.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 7
+
+[[keys]]
+id = "7"
+label = "7"
+led = 36
+x = 9.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 8
+
+[[keys]]
+id = "8"
+label = "8"
+led = 37
+x = 10.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 9
+
+[[keys]]
+id = "9"
+label = "9"
+led = 38
+x = 11.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 10
+
+[[keys]]
+id = "0"
+label = "0"
+led = 39
+x = 12.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 11
+
+[[keys]]
+id = "minus"
+label = "-"
+led = 45
+x = 13.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 12
+
+[[keys]]
+id = "equal"
+label = "="
+led = 46
+x = 14.0
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 13
+
+[[keys]]
+id = "bspace"
+label = "Bksp"
+led = 42
+x = 15.0
+y = 2.98
+w = 1.95
+h = 0.92
+zone = "modifiers"
+evdev = 14
+
+[[keys]]
+id = "ins"
+label = "Ins"
+led = 73
+x = 17.35
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 110
+
+[[keys]]
+id = "home"
+label = "Hom"
+led = 74
+x = 18.35
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 102
+
+[[keys]]
+id = "pgup"
+label = "PgU"
+led = 75
+x = 19.35
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 104
+
+[[keys]]
+id = "numlock"
+label = "Num"
+led = 83
+x = 20.65
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 69
+
+[[keys]]
+id = "numslash"
+label = "/"
+led = 84
+x = 21.65
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 98
+
+[[keys]]
+id = "numstar"
+label = "*"
+led = 85
+x = 22.65
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 55
+
+[[keys]]
+id = "numminus"
+label = "-"
+led = 86
+x = 23.65
+y = 2.98
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 74
+
+# ── QWERTY row (y = 4.02) ───────────────────────────────────────────────────
+[[keys]]
+id = "tab"
+label = "Tab"
+led = 43
+x = 2.0
+y = 4.02
+w = 1.45
+h = 0.92
+zone = "modifiers"
+evdev = 15
+
+[[keys]]
+id = "q"
+label = "Q"
+led = 20
+x = 3.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 16
+
+[[keys]]
+id = "w"
+label = "W"
+led = 26
+x = 4.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "wasd"
+evdev = 17
+
+[[keys]]
+id = "e"
+label = "E"
+led = 8
+x = 5.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 18
+
+[[keys]]
+id = "r"
+label = "R"
+led = 21
+x = 6.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 19
+
+[[keys]]
+id = "t"
+label = "T"
+led = 23
+x = 7.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 20
+
+[[keys]]
+id = "y"
+label = "Y"
+led = 28
+x = 8.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 21
+
+[[keys]]
+id = "u"
+label = "U"
+led = 24
+x = 9.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 22
+
+[[keys]]
+id = "i"
+label = "I"
+led = 12
+x = 10.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 23
+
+[[keys]]
+id = "o"
+label = "O"
+led = 18
+x = 11.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 24
+
+[[keys]]
+id = "p"
+label = "P"
+led = 19
+x = 12.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 25
+
+[[keys]]
+id = "lbrace"
+label = "["
+led = 47
+x = 13.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 26
+
+[[keys]]
+id = "rbrace"
+label = "]"
+led = 48
+x = 14.5
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 27
+
+[[keys]]
+id = "bslash"
+label = "\\"
+led = 49
+x = 15.5
+y = 4.02
+w = 1.45
+h = 0.92
+zone = "main"
+evdev = 43
+
+[[keys]]
+id = "del"
+label = "Del"
+led = 76
+x = 17.35
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 111
+
+[[keys]]
+id = "end"
+label = "End"
+led = 77
+x = 18.35
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 107
+
+[[keys]]
+id = "pgdn"
+label = "PgD"
+led = 78
+x = 19.35
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "nav"
+evdev = 109
+
+[[keys]]
+id = "num7"
+label = "7"
+led = 95
+x = 20.65
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 71
+
+[[keys]]
+id = "num8"
+label = "8"
+led = 96
+x = 21.65
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 72
+
+[[keys]]
+id = "num9"
+label = "9"
+led = 97
+x = 22.65
+y = 4.02
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 73
+
+[[keys]]
+id = "numplus"
+label = "+"
+led = 87
+x = 23.65
+y = 4.02
+w = 0.95
+h = 1.96
+zone = "numpad"
+evdev = 78
+
+# ── ASDF row (y = 5.06) ─────────────────────────────────────────────────────
+[[keys]]
+id = "caps"
+label = "Caps"
+led = 57
+x = 2.0
+y = 5.06
+w = 1.7
+h = 0.92
+zone = "modifiers"
+evdev = 58
+
+[[keys]]
+id = "a"
+label = "A"
+led = 4
+x = 3.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "wasd"
+evdev = 30
+
+[[keys]]
+id = "s"
+label = "S"
+led = 22
+x = 4.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "wasd"
+evdev = 31
+
+[[keys]]
+id = "d"
+label = "D"
+led = 7
+x = 5.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "wasd"
+evdev = 32
+
+[[keys]]
+id = "f"
+label = "F"
+led = 9
+x = 6.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 33
+
+[[keys]]
+id = "g"
+label = "G"
+led = 10
+x = 7.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 34
+
+[[keys]]
+id = "h"
+label = "H"
+led = 11
+x = 8.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 35
+
+[[keys]]
+id = "j"
+label = "J"
+led = 13
+x = 9.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 36
+
+[[keys]]
+id = "k"
+label = "K"
+led = 14
+x = 10.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 37
+
+[[keys]]
+id = "l"
+label = "L"
+led = 15
+x = 11.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 38
+
+[[keys]]
+id = "colon"
+label = ";"
+led = 51
+x = 12.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 39
+
+[[keys]]
+id = "quote"
+label = "'"
+led = 52
+x = 13.75
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 40
+
+[[keys]]
+id = "enter"
+label = "Enter"
+led = 40
+x = 14.75
+y = 5.06
+w = 2.2
+h = 0.92
+zone = "modifiers"
+evdev = 28
+
+[[keys]]
+id = "num4"
+label = "4"
+led = 92
+x = 20.65
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 75
+
+[[keys]]
+id = "num5"
+label = "5"
+led = 93
+x = 21.65
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 76
+
+[[keys]]
+id = "num6"
+label = "6"
+led = 94
+x = 22.65
+y = 5.06
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 77
+
+# ── ZXCV row (y = 6.10) ─────────────────────────────────────────────────────
+[[keys]]
+id = "lshift"
+label = "Shift"
+led = 106
+x = 2.0
+y = 6.10
+w = 2.2
+h = 0.92
+zone = "modifiers"
+evdev = 42
+
+[[keys]]
+id = "z"
+label = "Z"
+led = 29
+x = 4.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 44
+
+[[keys]]
+id = "x"
+label = "X"
+led = 27
+x = 5.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 45
+
+[[keys]]
+id = "c"
+label = "C"
+led = 6
+x = 6.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 46
+
+[[keys]]
+id = "v"
+label = "V"
+led = 25
+x = 7.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 47
+
+[[keys]]
+id = "b"
+label = "B"
+led = 5
+x = 8.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 48
+
+[[keys]]
+id = "n"
+label = "N"
+led = 17
+x = 9.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 49
+
+[[keys]]
+id = "m"
+label = "M"
+led = 16
+x = 10.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 50
+
+[[keys]]
+id = "comma"
+label = ","
+led = 54
+x = 11.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 51
+
+[[keys]]
+id = "dot"
+label = "."
+led = 55
+x = 12.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 52
+
+[[keys]]
+id = "slash"
+label = "/"
+led = 56
+x = 13.25
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "main"
+evdev = 53
+
+[[keys]]
+id = "rshift"
+label = "Shift"
+led = 110
+x = 14.25
+y = 6.10
+w = 2.7
+h = 0.92
+zone = "modifiers"
+evdev = 54
+
+[[keys]]
+id = "up"
+label = "↑"
+led = 82
+x = 18.35
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "arrows"
+evdev = 103
+
+[[keys]]
+id = "num1"
+label = "1"
+led = 89
+x = 20.65
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 79
+
+[[keys]]
+id = "num2"
+label = "2"
+led = 90
+x = 21.65
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 80
+
+[[keys]]
+id = "num3"
+label = "3"
+led = 91
+x = 22.65
+y = 6.10
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 81
+
+[[keys]]
+id = "numenter"
+label = "Ent"
+led = 88
+x = 23.65
+y = 6.10
+w = 0.95
+h = 1.96
+zone = "numpad"
+evdev = 96
+
+# ── Bottom row (y = 7.14) ───────────────────────────────────────────────────
+[[keys]]
+id = "lctrl"
+label = "Ctrl"
+led = 105
+x = 2.0
+y = 7.14
+w = 1.2
+h = 0.92
+zone = "modifiers"
+evdev = 29
+
+[[keys]]
+id = "lwin"
+label = "Win"
+led = 108
+x = 3.25
+y = 7.14
+w = 1.2
+h = 0.92
+zone = "modifiers"
+evdev = 125
+
+[[keys]]
+id = "lalt"
+label = "Alt"
+led = 107
+x = 4.5
+y = 7.14
+w = 1.2
+h = 0.92
+zone = "modifiers"
+evdev = 56
+
+[[keys]]
+id = "space"
+label = ""
+led = 44
+x = 5.75
+y = 7.14
+w = 6.2
+h = 0.92
+zone = "main"
+evdev = 57
+
+[[keys]]
+id = "ralt"
+label = "Alt"
+led = 111
+x = 12.0
+y = 7.14
+w = 1.2
+h = 0.92
+zone = "modifiers"
+evdev = 100
+
+[[keys]]
+id = "fn"
+label = "Fn"
+led = 122
+x = 13.25
+y = 7.14
+w = 1.2
+h = 0.92
+zone = "modifiers"
+
+[[keys]]
+id = "rmenu"
+label = "Menu"
+led = 101
+x = 14.5
+y = 7.14
+w = 1.2
+h = 0.92
+zone = "modifiers"
+evdev = 127
+
+[[keys]]
+id = "rctrl"
+label = "Ctrl"
+led = 109
+x = 15.75
+y = 7.14
+w = 1.2
+h = 0.92
+zone = "modifiers"
+evdev = 97
+
+[[keys]]
+id = "left"
+label = "←"
+led = 80
+x = 17.35
+y = 7.14
+w = 0.95
+h = 0.92
+zone = "arrows"
+evdev = 105
+
+[[keys]]
+id = "down"
+label = "↓"
+led = 81
+x = 18.35
+y = 7.14
+w = 0.95
+h = 0.92
+zone = "arrows"
+evdev = 108
+
+[[keys]]
+id = "right"
+label = "→"
+led = 79
+x = 19.35
+y = 7.14
+w = 0.95
+h = 0.92
+zone = "arrows"
+evdev = 106
+
+[[keys]]
+id = "num0"
+label = "0"
+led = 98
+x = 20.65
+y = 7.14
+w = 1.95
+h = 0.92
+zone = "numpad"
+evdev = 82
+
+[[keys]]
+id = "numdot"
+label = "."
+led = 99
+x = 22.65
+y = 7.14
+w = 0.95
+h = 0.92
+zone = "numpad"
+evdev = 83

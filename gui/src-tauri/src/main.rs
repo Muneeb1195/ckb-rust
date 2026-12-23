@@ -4,6 +4,8 @@
 //! only exists while the user has it open.
 
 use serde::Serialize;
+use tauri::async_runtime::Mutex;
+use tauri::Emitter;
 use zbus::proxy;
 
 #[proxy(
@@ -13,15 +15,61 @@ use zbus::proxy;
 )]
 trait Daemon {
     async fn list_devices(&self) -> zbus::Result<Vec<(String, String, String, String)>>;
+    async fn active_device(&self) -> zbus::Result<String>;
+    async fn set_active_device(&self, id: &str) -> zbus::Result<String>;
     async fn set_effect(&self, spec: &str) -> zbus::Result<String>;
     async fn current_effect(&self) -> zbus::Result<String>;
     async fn set_brightness(&self, level: u8) -> zbus::Result<()>;
+    async fn current_brightness(&self) -> zbus::Result<u8>;
+    async fn set_brightness_percent(&self, pct: u8) -> zbus::Result<()>;
+    async fn current_brightness_percent(&self) -> zbus::Result<u8>;
+    async fn device_details(&self) -> zbus::Result<(u32, u32, u8)>;
+    async fn set_poll_rate(&self, hz: u32) -> zbus::Result<()>;
+    async fn battery_status(&self) -> zbus::Result<(u8, u8)>;
+    async fn get_win_lock(&self) -> zbus::Result<bool>;
+    async fn set_win_lock(&self, locked: bool) -> zbus::Result<()>;
+    async fn get_keymap(&self) -> zbus::Result<String>;
+    async fn get_bindings(&self) -> zbus::Result<String>;
+    async fn set_binding(&self, key_id: &str, action_json: &str) -> zbus::Result<()>;
+    async fn clear_binding(&self, key_id: &str) -> zbus::Result<()>;
+    async fn set_wheel_mode(&self, mode: &str) -> zbus::Result<()>;
+    async fn list_profiles(&self) -> zbus::Result<Vec<(String, String, u8)>>;
+    async fn save_profile(
+        &self,
+        name: &str,
+        spec: &str,
+        brightness: u8,
+    ) -> zbus::Result<String>;
+    async fn delete_profile(&self, name: &str) -> zbus::Result<()>;
+    async fn apply_profile(&self, name: &str) -> zbus::Result<String>;
+    async fn import_ckb_profile(&self, name: &str, contents: &str) -> zbus::Result<String>;
 }
 
-async fn connect() -> Result<zbus::Connection, String> {
-    zbus::Connection::session()
-        .await
-        .map_err(|e| format!("session bus: {e}"))
+#[derive(Default)]
+struct BusState {
+    conn: Mutex<Option<zbus::Connection>>,
+}
+
+impl BusState {
+    async fn connection(&self) -> Result<zbus::Connection, String> {
+        let mut guard = self.conn.lock().await;
+        if let Some(conn) = guard.as_ref() {
+            return Ok(conn.clone());
+        }
+        let conn = zbus::Connection::session()
+            .await
+            .map_err(|e| format!("session bus: {e}"))?;
+        *guard = Some(conn.clone());
+        Ok(conn)
+    }
+
+    async fn proxy(&self) -> Result<DaemonProxy<'static>, String> {
+        let conn = self.connection().await?;
+        DaemonProxy::builder(&conn)
+            .build()
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Serialize)]
@@ -32,11 +80,48 @@ struct Device {
     capabilities: Vec<String>,
 }
 
+#[derive(Serialize)]
+struct Profile {
+    name: String,
+    effect: String,
+    brightness: u8,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceDetails {
+    app_version: String,
+    bootloader: String,
+    poll_rate_index: u8,
+    poll_rate_hz: u32,
+}
+
+/// Bragi firmware words pack major/minor/patch in the low three bytes.
+fn format_version(v: u32) -> String {
+    format!("{}.{}.{}", v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff)
+}
+
+fn poll_hz(index: u8) -> u32 {
+    match index {
+        1 => 125,
+        2 => 250,
+        3 => 500,
+        4 => 1000,
+        5 => 2000,
+        6 => 4000,
+        7 => 8000,
+        _ => 0,
+    }
+}
+
 #[tauri::command]
-async fn devices() -> Result<Vec<Device>, String> {
-    let conn = connect().await?;
-    let proxy = DaemonProxy::new(&conn).await.map_err(|e| e.to_string())?;
-    let listed = proxy.list_devices().await.map_err(|e| e.to_string())?;
+async fn devices(state: tauri::State<'_, BusState>) -> Result<Vec<Device>, String> {
+    let listed = state
+        .proxy()
+        .await?
+        .list_devices()
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(listed
         .into_iter()
         .map(|(id, name, protocol, capabilities)| Device {
@@ -53,33 +138,340 @@ async fn devices() -> Result<Vec<Device>, String> {
 }
 
 #[tauri::command]
-async fn set_effect(spec: String) -> Result<String, String> {
-    let conn = connect().await?;
-    let proxy = DaemonProxy::new(&conn).await.map_err(|e| e.to_string())?;
-    proxy.set_effect(&spec).await.map_err(|e| e.to_string())
+async fn active_device(state: tauri::State<'_, BusState>) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .active_device()
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn current_effect() -> Result<String, String> {
-    let conn = connect().await?;
-    let proxy = DaemonProxy::new(&conn).await.map_err(|e| e.to_string())?;
-    proxy.current_effect().await.map_err(|e| e.to_string())
+async fn set_active_device(
+    state: tauri::State<'_, BusState>,
+    id: String,
+) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .set_active_device(&id)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn set_brightness(level: u8) -> Result<(), String> {
-    let conn = connect().await?;
-    let proxy = DaemonProxy::new(&conn).await.map_err(|e| e.to_string())?;
-    proxy.set_brightness(level).await.map_err(|e| e.to_string())
+async fn set_effect(state: tauri::State<'_, BusState>, spec: String) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .set_effect(&spec)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn current_effect(state: tauri::State<'_, BusState>) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .current_effect()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_brightness(state: tauri::State<'_, BusState>, level: u8) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_brightness(level)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn current_brightness(state: tauri::State<'_, BusState>) -> Result<u8, String> {
+    state
+        .proxy()
+        .await?
+        .current_brightness()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_brightness_percent(state: tauri::State<'_, BusState>, pct: u8) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_brightness_percent(pct)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn current_brightness_percent(state: tauri::State<'_, BusState>) -> Result<u8, String> {
+    state
+        .proxy()
+        .await?
+        .current_brightness_percent()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_bindings(state: tauri::State<'_, BusState>) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .get_bindings()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_binding(
+    state: tauri::State<'_, BusState>,
+    key_id: String,
+    action_json: String,
+) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_binding(&key_id, &action_json)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn clear_binding(state: tauri::State<'_, BusState>, key_id: String) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .clear_binding(&key_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_wheel_mode(state: tauri::State<'_, BusState>, mode: String) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_wheel_mode(&mode)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn device_details(state: tauri::State<'_, BusState>) -> Result<DeviceDetails, String> {
+    let (app, bld, rate) = state
+        .proxy()
+        .await?
+        .device_details()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(DeviceDetails {
+        app_version: format_version(app),
+        bootloader: format_version(bld),
+        poll_rate_index: rate,
+        poll_rate_hz: poll_hz(rate),
+    })
+}
+
+#[tauri::command]
+async fn set_poll_rate(state: tauri::State<'_, BusState>, hz: u32) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_poll_rate(hz)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn battery_status(state: tauri::State<'_, BusState>) -> Result<(u8, u8), String> {
+    state
+        .proxy()
+        .await?
+        .battery_status()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_win_lock(state: tauri::State<'_, BusState>) -> Result<bool, String> {
+    state
+        .proxy()
+        .await?
+        .get_win_lock()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_win_lock(state: tauri::State<'_, BusState>, locked: bool) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_win_lock(locked)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn keymap(state: tauri::State<'_, BusState>) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .get_keymap()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_profiles(state: tauri::State<'_, BusState>) -> Result<Vec<Profile>, String> {
+    let listed = state
+        .proxy()
+        .await?
+        .list_profiles()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(listed
+        .into_iter()
+        .map(|(name, effect, brightness)| Profile {
+            name,
+            effect,
+            brightness,
+        })
+        .collect())
+}
+
+#[tauri::command]
+async fn save_profile(
+    state: tauri::State<'_, BusState>,
+    name: String,
+    spec: String,
+    brightness: u8,
+) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .save_profile(&name, &spec, brightness)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_profile(state: tauri::State<'_, BusState>, name: String) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .delete_profile(&name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn apply_profile(state: tauri::State<'_, BusState>, name: String) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .apply_profile(&name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn import_ckb_profile(
+    state: tauri::State<'_, BusState>,
+    name: String,
+    contents: String,
+) -> Result<String, String> {
+    state
+        .proxy()
+        .await?
+        .import_ckb_profile(&name, &contents)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatePayload {
+    effect: String,
+    brightness_pct: u8,
+}
+
+fn spawn_state_listener(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let Ok(conn) = zbus::Connection::session().await else {
+            return;
+        };
+        let Ok(proxy) = zbus::Proxy::new(
+            &conn,
+            "org.ckb.Daemon",
+            "/org/ckb/Daemon",
+            "org.ckb.Daemon1",
+        )
+        .await
+        else {
+            return;
+        };
+        let Ok(mut stream) = proxy.receive_signal("StateChanged").await else {
+            return;
+        };
+        while let Some(msg) = std::future::poll_fn(|cx| {
+            zbus::export::futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
+        })
+        .await
+        {
+            if let Ok((effect, brightness_pct)) = msg.body().deserialize::<(String, u8)>() {
+                let _ = app.emit(
+                    "daemon-state",
+                    StatePayload {
+                        effect,
+                        brightness_pct,
+                    },
+                );
+            }
+        }
+    });
 }
 
 fn main() {
     tauri::Builder::default()
+        .manage(BusState::default())
+        .setup(|app| {
+            spawn_state_listener(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             devices,
+            active_device,
+            set_active_device,
             set_effect,
             current_effect,
-            set_brightness
+            set_brightness,
+            current_brightness,
+            set_brightness_percent,
+            current_brightness_percent,
+            device_details,
+            set_poll_rate,
+            battery_status,
+            get_win_lock,
+            set_win_lock,
+            keymap,
+            get_bindings,
+            set_binding,
+            clear_binding,
+            set_wheel_mode,
+            list_profiles,
+            save_profile,
+            delete_profile,
+            apply_profile,
+            import_ckb_profile,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ckb GUI");

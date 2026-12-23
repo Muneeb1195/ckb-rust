@@ -1,10 +1,17 @@
-//! D-Bus service exposing attached devices and the effect engine.
+//! D-Bus service exposing attached devices, profiles and the effect engine.
 //!
 //! Interface `org.ckb.Daemon1` on `/org/ckb/Daemon`, owned as `org.ckb.Daemon`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use ckb_devices::keymap::Keymap;
 use zbus::interface;
+use zbus::object_server::SignalEmitter;
 
 use crate::engine::{EffectSpec, EngineHandle};
+use crate::input::{Action, BindingStore, InputRouter, WheelMode};
+use crate::profiles::ProfileStore;
 
 /// A device as seen over D-Bus.
 #[derive(Debug, Clone)]
@@ -31,21 +38,146 @@ impl From<&ckb_devices::DeviceEntry> for DeviceInfo {
     }
 }
 
+/// Map a user-facing polling rate in Hz onto the Bragi poll-rate index.
+fn poll_index(hz: u32) -> Option<u8> {
+    match hz {
+        125 => Some(1),
+        250 => Some(2),
+        500 => Some(3),
+        1000 => Some(4),
+        2000 => Some(5),
+        4000 => Some(6),
+        8000 => Some(7),
+        _ => None,
+    }
+}
+
+/// Live USB enumeration of supported Corsair devices.
+pub fn enumerate_devices() -> Vec<DeviceInfo> {
+    let mut found = Vec::new();
+    let Ok(list) = rusb::devices() else {
+        return found;
+    };
+    for device in list.iter() {
+        let Ok(desc) = device.device_descriptor() else {
+            continue;
+        };
+        if let Some(entry) = ckb_devices::find(desc.vendor_id(), desc.product_id()) {
+            let id = format!("{:04x}:{:04x}", entry.vid, entry.pid);
+            if !found.iter().any(|d: &DeviceInfo| d.id == id) {
+                found.push(DeviceInfo::from(entry));
+            }
+        }
+    }
+    found
+}
+
 /// Service state.
 pub struct Manager {
     devices: Vec<DeviceInfo>,
-    engine: Option<EngineHandle>,
+    dynamic_devices: bool,
+    engines: HashMap<String, EngineHandle>,
+    active_id: Mutex<String>,
+    profiles: ProfileStore,
+    bindings: BindingStore,
+    router: Option<Arc<InputRouter>>,
+    keymaps: HashMap<String, String>,
 }
 
 impl Manager {
     pub fn new(devices: Vec<DeviceInfo>, engine: Option<EngineHandle>) -> Self {
-        Self { devices, engine }
+        let mut engines = HashMap::new();
+        let active_id = if let Some(e) = engine {
+            let id = devices
+                .first()
+                .map(|d| d.id.clone())
+                .unwrap_or_else(|| "default".into());
+            engines.insert(id.clone(), e);
+            id
+        } else {
+            String::new()
+        };
+        Self::with_engines(
+            devices,
+            false,
+            engines,
+            HashMap::new(),
+            None,
+            active_id,
+        )
+    }
+
+    pub fn with_keymap(
+        devices: Vec<DeviceInfo>,
+        engine: Option<EngineHandle>,
+        keymap: Option<&Keymap>,
+        router: Option<Arc<InputRouter>>,
+    ) -> Self {
+        let mut engines = HashMap::new();
+        let mut keymaps = HashMap::new();
+        let active_id = devices
+            .first()
+            .map(|d| d.id.clone())
+            .unwrap_or_else(|| "default".into());
+        if let Some(e) = engine {
+            engines.insert(active_id.clone(), e);
+        }
+        if let Some(km) = keymap.and_then(|k| serde_json::to_string(k).ok()) {
+            keymaps.insert(active_id.clone(), km);
+        }
+        Self::with_engines(devices, true, engines, keymaps, router, active_id)
+    }
+
+    pub fn with_engines(
+        devices: Vec<DeviceInfo>,
+        dynamic_devices: bool,
+        engines: HashMap<String, EngineHandle>,
+        keymaps: HashMap<String, String>,
+        router: Option<Arc<InputRouter>>,
+        active_id: String,
+    ) -> Self {
+        Self {
+            devices,
+            dynamic_devices,
+            engines,
+            active_id: Mutex::new(active_id),
+            profiles: ProfileStore::user_default(),
+            bindings: BindingStore::user_default(),
+            router,
+            keymaps,
+        }
+    }
+
+    fn active_device_id(&self) -> String {
+        self.active_id
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    fn current_devices(&self) -> Vec<DeviceInfo> {
+        if self.dynamic_devices {
+            enumerate_devices()
+        } else {
+            self.devices.clone()
+        }
     }
 
     fn engine(&self) -> Result<&EngineHandle, zbus::fdo::Error> {
-        self.engine.as_ref().ok_or_else(|| {
-            zbus::fdo::Error::Failed("engine not running (start ckb-daemon with --engine)".into())
-        })
+        let id = self.active_device_id();
+        self.engines
+            .get(&id)
+            .or_else(|| self.engines.values().next())
+            .ok_or_else(|| {
+                zbus::fdo::Error::Failed("engine not running (start ckb-daemon with --engine)".into())
+            })
+    }
+
+    fn optional_engine(&self) -> Option<&EngineHandle> {
+        let id = self.active_device_id();
+        self.engines
+            .get(&id)
+            .or_else(|| self.engines.values().next())
     }
 }
 
@@ -53,42 +185,59 @@ impl Manager {
 impl Manager {
     /// Attached supported devices, as (id, name, protocol, capabilities).
     async fn list_devices(&self) -> Vec<(String, String, String, String)> {
-        self.devices
-            .iter()
-            .map(|d| {
-                (
-                    d.id.clone(),
-                    d.name.clone(),
-                    d.protocol.clone(),
-                    d.capabilities.clone(),
-                )
-            })
+        self.current_devices()
+            .into_iter()
+            .map(|d| (d.id, d.name, d.protocol, d.capabilities))
             .collect()
     }
 
     /// Number of supported devices currently attached.
     async fn device_count(&self) -> u32 {
-        self.devices.len() as u32
+        self.current_devices().len() as u32
     }
 
-    /// Set the running effect: off, rainbow, static:#rrggbb, breathing:#rrggbb.
-    /// Returns the canonical effect name.
-    async fn set_effect(&self, spec: String) -> Result<String, zbus::fdo::Error> {
+    /// ID (`vid:pid`) of the currently selected engine device.
+    async fn active_device(&self) -> String {
+        self.active_device_id()
+    }
+
+    /// Switch the active engine target device by `vid:pid`.
+    async fn set_active_device(&self, id: String) -> Result<String, zbus::fdo::Error> {
+        let norm = id.trim().to_ascii_lowercase();
+        if !self.engines.contains_key(&norm) {
+            return Err(zbus::fdo::Error::InvalidArgs(format!(
+                "no engine available for device '{id}'"
+            )));
+        }
+        if let Ok(mut active) = self.active_id.lock() {
+            *active = norm.clone();
+        }
+        Ok(norm)
+    }
+
+    /// Set the running effect: off, rainbow, static:#rrggbb, breathing:#rrggbb,
+    /// wave, gradient, pulse, comet, visor, raindrops, reactive, ripple, audio,
+    /// perkey, thermal, load, or a composite. Returns the canonical effect name.
+    async fn set_effect(
+        &self,
+        spec: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<String, zbus::fdo::Error> {
         let parsed = EffectSpec::parse(&spec).ok_or_else(|| {
             zbus::fdo::Error::InvalidArgs(format!(
-                "unknown effect spec '{spec}' (use off, rainbow, static:#rrggbb, breathing:#rrggbb)"
+                "unknown effect spec '{spec}' (use off, rainbow, static:#rrggbb, breathing:#rrggbb, ...)"
             ))
         })?;
-        self.engine()?
-            .set(parsed.clone())
-            .map_err(zbus::fdo::Error::Failed)?;
-        Ok(parsed.name())
+        let name = parsed.name();
+        let engine = self.engine()?;
+        engine.set(parsed).map_err(zbus::fdo::Error::Failed)?;
+        let _ = Self::state_changed(&emitter, &name, engine.current_brightness_percent()).await;
+        Ok(name)
     }
 
     /// Name of the effect currently applied.
     async fn current_effect(&self) -> String {
-        self.engine
-            .as_ref()
+        self.optional_engine()
             .map(EngineHandle::current)
             .unwrap_or_default()
     }
@@ -104,6 +253,254 @@ impl Manager {
             .brightness(level)
             .map_err(zbus::fdo::Error::Failed)
     }
+
+    /// Current brightness level (0-3).
+    async fn current_brightness(&self) -> u8 {
+        self.optional_engine()
+            .map(EngineHandle::current_brightness)
+            .unwrap_or_default()
+    }
+
+    /// Set the hardware brightness percentage (0-100).
+    async fn set_brightness_percent(
+        &self,
+        pct: u8,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), zbus::fdo::Error> {
+        if pct > 100 {
+            return Err(zbus::fdo::Error::InvalidArgs(format!(
+                "brightness {pct}% out of range (0-100)"
+            )));
+        }
+        let engine = self.engine()?;
+        engine
+            .brightness_percent(pct)
+            .map_err(zbus::fdo::Error::Failed)?;
+        let _ = Self::state_changed(&emitter, &engine.current(), pct).await;
+        Ok(())
+    }
+
+    /// Current brightness percentage (0-100).
+    async fn current_brightness_percent(&self) -> u8 {
+        self.optional_engine()
+            .map(EngineHandle::current_brightness_percent)
+            .unwrap_or(100)
+    }
+
+    /// JSON-encoded key bindings and Control Wheel mode.
+    async fn get_bindings(&self) -> Result<String, zbus::fdo::Error> {
+        let cfg = match &self.router {
+            Some(router) => router.config(),
+            None => self.bindings.load().map_err(zbus::fdo::Error::Failed)?,
+        };
+        serde_json::to_string(&cfg).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    /// Set or replace a key binding from a JSON-encoded [`Action`].
+    async fn set_binding(
+        &self,
+        key_id: String,
+        action_json: String,
+    ) -> Result<(), zbus::fdo::Error> {
+        let action: Action = serde_json::from_str(&action_json)
+            .map_err(|e| zbus::fdo::Error::InvalidArgs(format!("invalid action JSON: {e}")))?;
+        match &self.router {
+            Some(router) => router
+                .set_binding(&key_id, action)
+                .map(|_| ())
+                .map_err(zbus::fdo::Error::Failed),
+            None => self
+                .bindings
+                .set_binding(&key_id, action)
+                .map(|_| ())
+                .map_err(zbus::fdo::Error::Failed),
+        }
+    }
+
+    /// Remove a custom key binding.
+    async fn clear_binding(&self, key_id: String) -> Result<(), zbus::fdo::Error> {
+        match &self.router {
+            Some(router) => router
+                .clear_binding(&key_id)
+                .map(|_| ())
+                .map_err(zbus::fdo::Error::Failed),
+            None => self
+                .bindings
+                .clear_binding(&key_id)
+                .map(|_| ())
+                .map_err(zbus::fdo::Error::Failed),
+        }
+    }
+
+    /// Set the K100 Control Wheel mode (`volume`, `brightness`, `scroll`, `track`, `zoom`).
+    async fn set_wheel_mode(&self, mode: String) -> Result<(), zbus::fdo::Error> {
+        let parsed = WheelMode::parse(&mode).ok_or_else(|| {
+            zbus::fdo::Error::InvalidArgs(format!(
+                "unknown wheel mode '{mode}' (use volume, brightness, scroll, track, zoom)"
+            ))
+        })?;
+        match &self.router {
+            Some(router) => router
+                .set_wheel_mode(parsed)
+                .map(|_| ())
+                .map_err(zbus::fdo::Error::Failed),
+            None => self
+                .bindings
+                .set_wheel_mode(parsed)
+                .map(|_| ())
+                .map_err(zbus::fdo::Error::Failed),
+        }
+    }
+
+    /// Device details for the active engine device:
+    /// `(app version, bootloader version, poll-rate index)`.
+    async fn device_details(&self) -> Result<(u32, u32, u8), zbus::fdo::Error> {
+        self.engine()?.identity().map_err(zbus::fdo::Error::Failed)
+    }
+
+    /// Set the polling rate in Hz (125, 250, 500, 1000, 2000, 4000 or 8000).
+    async fn set_poll_rate(&self, hz: u32) -> Result<(), zbus::fdo::Error> {
+        let index = poll_index(hz).ok_or_else(|| {
+            zbus::fdo::Error::InvalidArgs(format!(
+                "unsupported polling rate {hz} Hz (use 125, 250, 500, 1000, 2000, 4000 or 8000)"
+            ))
+        })?;
+        self.engine()?
+            .set_poll_rate(index)
+            .map(|_| ())
+            .map_err(zbus::fdo::Error::Failed)
+    }
+
+    /// `(battery_percent, battery_status)` for wireless devices; `(0, 0)` otherwise.
+    async fn battery_status(&self) -> (u8, u8) {
+        self.optional_engine()
+            .and_then(|e| e.battery().ok())
+            .unwrap_or((0, 0))
+    }
+
+    /// Current Win-Lock state.
+    async fn get_win_lock(&self) -> bool {
+        self.router.as_ref().is_some_and(|r| r.win_lock())
+    }
+
+    /// Toggle Win-Lock state.
+    async fn set_win_lock(&self, locked: bool) -> Result<(), zbus::fdo::Error> {
+        let router = self.router.as_ref().ok_or_else(|| {
+            zbus::fdo::Error::Failed("input router not running (start with --engine)".into())
+        })?;
+        router.set_win_lock(locked);
+        Ok(())
+    }
+
+    /// Toggle mouse angle snapping.
+    async fn set_angle_snap(&self, enabled: bool) -> Result<(), zbus::fdo::Error> {
+        self.engine()?
+            .set_angle_snap(enabled)
+            .map(|_| ())
+            .map_err(zbus::fdo::Error::Failed)
+    }
+
+    /// JSON-encoded physical keymap and LED layout for the active device.
+    /// Returns an empty string when no keymap is registered for the device.
+    async fn get_keymap(&self) -> String {
+        let id = self.active_device_id();
+        self.keymaps
+            .get(&id)
+            .cloned()
+            .or_else(|| self.keymaps.values().next().cloned())
+            .unwrap_or_default()
+    }
+
+    /// Saved profiles, as (name, effect, brightness).
+    async fn list_profiles(&self) -> Result<Vec<(String, String, u8)>, zbus::fdo::Error> {
+        let profiles = self.profiles.load().map_err(zbus::fdo::Error::Failed)?;
+        Ok(profiles
+            .into_iter()
+            .map(|p| (p.name, p.effect, p.brightness))
+            .collect())
+    }
+
+    /// Save (or replace) a named profile including current bindings and wheel
+    /// mode. Returns the stored canonical effect.
+    async fn save_profile(
+        &self,
+        name: String,
+        spec: String,
+        brightness: u8,
+    ) -> Result<String, zbus::fdo::Error> {
+        let cfg = match &self.router {
+            Some(router) => Some(router.config()),
+            None => self.bindings.load().ok(),
+        };
+        let profile = self
+            .profiles
+            .upsert_with_bindings(&name, &spec, brightness, cfg)
+            .map_err(zbus::fdo::Error::InvalidArgs)?;
+        Ok(profile.effect)
+    }
+
+    /// Delete a saved profile.
+    async fn delete_profile(&self, name: String) -> Result<(), zbus::fdo::Error> {
+        self.profiles
+            .delete(&name)
+            .map_err(zbus::fdo::Error::Failed)
+    }
+
+    /// Apply a saved profile (brightness and effect). Returns the effect name.
+    async fn apply_profile(
+        &self,
+        name: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<String, zbus::fdo::Error> {
+        let profile = self.profiles.get(&name).map_err(zbus::fdo::Error::Failed)?;
+        let parsed = EffectSpec::parse(&profile.effect).ok_or_else(|| {
+            zbus::fdo::Error::Failed(format!(
+                "profile '{name}' has an unsupported effect '{}'",
+                profile.effect
+            ))
+        })?;
+        let engine = self.engine()?;
+        engine
+            .brightness(profile.brightness)
+            .map_err(zbus::fdo::Error::Failed)?;
+        engine
+            .set(parsed.clone())
+            .map_err(zbus::fdo::Error::Failed)?;
+        if let Some(cfg) = profile.bindings {
+            match &self.router {
+                Some(router) => {
+                    let _ = router.apply_config(cfg);
+                }
+                None => {
+                    let _ = self.bindings.save(&cfg);
+                }
+            }
+        }
+        let out = parsed.name();
+        let _ = Self::state_changed(&emitter, &out, engine.current_brightness_percent()).await;
+        Ok(out)
+    }
+
+    /// Import a `ckb-next` `.ckb` profile text into the profile store.
+    async fn import_ckb_profile(
+        &self,
+        name: String,
+        contents: String,
+    ) -> Result<String, zbus::fdo::Error> {
+        let profile = self
+            .profiles
+            .import_ckb(&name, &contents)
+            .map_err(zbus::fdo::Error::InvalidArgs)?;
+        Ok(profile.effect)
+    }
+
+    /// Emitted whenever lighting or brightness changes so frontends can sync live.
+    #[zbus(signal)]
+    async fn state_changed(
+        emitter: &SignalEmitter<'_>,
+        effect: &str,
+        brightness_pct: u8,
+    ) -> zbus::Result<()>;
 }
 
 #[cfg(test)]
@@ -123,5 +520,17 @@ mod tests {
     fn manager_without_engine_reports_error() {
         let m = Manager::new(Vec::new(), None);
         assert!(m.engine().is_err());
+    }
+
+    #[test]
+    fn poll_rate_mapping() {
+        assert_eq!(poll_index(125), Some(1));
+        assert_eq!(poll_index(250), Some(2));
+        assert_eq!(poll_index(500), Some(3));
+        assert_eq!(poll_index(1000), Some(4));
+        assert_eq!(poll_index(2000), Some(5));
+        assert_eq!(poll_index(4000), Some(6));
+        assert_eq!(poll_index(8000), Some(7));
+        assert_eq!(poll_index(333), None);
     }
 }

@@ -76,6 +76,37 @@ pub mod mode {
     pub const SOFTWARE: u16 = 0x02;
 }
 
+/// Auxiliary HID input packet types, from `bragi_proto.h`.
+pub mod input {
+    pub const NOTIFY: u8 = 0x01;
+    pub const HID: u8 = 0x02;
+    pub const DIAL: u8 = 0x05;
+    pub const MEDIA_MASK: u8 = 0x60;
+}
+
+/// Decoded unsolicited report from the auxiliary Bragi HID endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputReport {
+    /// Raw Corsair key-state bitfield (bytes `[2..]` of a `BRAGI_INPUT_HID` packet).
+    KeyBits(Vec<u8>),
+    /// Control dial rotation delta (`> 0` clockwise, `< 0` counter-clockwise).
+    Dial(i32),
+}
+
+/// Parse an auxiliary Bragi HID input packet into a key bitfield or dial event.
+pub fn parse_input_report(buf: &[u8]) -> Option<InputReport> {
+    if buf.len() >= 26 && buf[1] == input::HID {
+        return Some(InputReport::KeyBits(buf[2..].to_vec()));
+    }
+    if buf.len() >= 8 && buf[1] == input::DIAL && buf[2] == input::MEDIA_MASK {
+        let delta = i32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
+        if delta != 0 {
+            return Some(InputReport::Dial(delta));
+        }
+    }
+    None
+}
+
 /// Error returned by the device in a response packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceError(pub u8);
@@ -388,5 +419,33 @@ mod tests {
         p[1] = command::PROBE_HANDLE;
         p[5..9].copy_from_slice(&193u32.to_le_bytes());
         assert_eq!(probe_len(&p), Ok(193));
+    }
+
+    #[test]
+    fn parse_aux_key_and_dial_reports() {
+        let mut key_pkt = vec![0u8; 64];
+        key_pkt[1] = input::HID;
+        key_pkt[2 + 16] = 0b0000_1000; // bit 131 (g1)
+        match parse_input_report(&key_pkt) {
+            Some(InputReport::KeyBits(bits)) => {
+                assert_eq!(bits.len(), 62);
+                assert_eq!(bits[16], 0b0000_1000);
+            }
+            other => panic!("expected KeyBits, got {other:?}"),
+        }
+
+        let mut cw = vec![0u8; 64];
+        cw[1] = input::DIAL;
+        cw[2] = input::MEDIA_MASK;
+        cw[4..8].copy_from_slice(&1i32.to_le_bytes());
+        assert_eq!(parse_input_report(&cw), Some(InputReport::Dial(1)));
+
+        let mut ccw = cw.clone();
+        ccw[4..8].copy_from_slice(&(-1i32).to_le_bytes());
+        assert_eq!(parse_input_report(&ccw), Some(InputReport::Dial(-1)));
+
+        let mut zero = cw;
+        zero[4..8].copy_from_slice(&0i32.to_le_bytes());
+        assert_eq!(parse_input_report(&zero), None);
     }
 }

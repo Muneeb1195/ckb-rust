@@ -2,3 +2,4 @@
 # Install to /etc/udev/rules.d/ and run: sudo udevadm control --reload-rules && sudo udevadm trigger
 SUBSYSTEM=="usb", ATTR{idVendor}=="1b1c", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess"

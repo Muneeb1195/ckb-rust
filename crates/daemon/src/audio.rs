@@ -1,0 +1,215 @@
+//! PipeWire / PulseAudio desktop monitor spectrum analyzer for the `audio` effect.
+//!
+//! Spawns `pw-cat` (falling back to `parec`) only while an `audio` effect is
+//! active, reads 256-sample mono f32 frames at 16 kHz, and computes 16
+//! log-spaced frequency bands using a Hann-windowed Goertzel DFT bank.
+
+use std::io::Read;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+pub const BANDS: usize = 16;
+const SAMPLE_RATE: f32 = 16_000.0;
+const FRAME_SAMPLES: usize = 256;
+
+/// Log-spaced center frequencies from ~60 Hz to ~6 kHz.
+const BAND_FREQS: [f32; BANDS] = [
+    60.0, 82.0, 112.0, 152.0, 207.0, 282.0, 384.0, 523.0, 712.0, 970.0, 1322.0, 1800.0, 2452.0,
+    3340.0, 4550.0, 6200.0,
+];
+
+/// Compute normalized magnitude (`0.0..=1.0`) for each of [`BANDS`] frequencies.
+pub fn compute_bands(samples: &[f32], sample_rate: f32) -> [f32; BANDS] {
+    let mut out = [0.0f32; BANDS];
+    let n = samples.len();
+    if n < 8 || sample_rate <= 0.0 {
+        return out;
+    }
+    let nf = n as f32;
+    let windowed: Vec<f32> = samples
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let w = 0.5 * (1.0 - (std::f32::consts::TAU * i as f32 / (nf - 1.0)).cos());
+            s * w
+        })
+        .collect();
+
+    for (b, &freq) in BAND_FREQS.iter().enumerate() {
+        let k = (freq * nf / sample_rate).clamp(1.0, nf * 0.49);
+        let omega = std::f32::consts::TAU * k / nf;
+        let coeff = 2.0 * omega.cos();
+        let mut s_prev = 0.0f32;
+        let mut s_prev2 = 0.0f32;
+        for &x in &windowed {
+            let s = x + coeff * s_prev - s_prev2;
+            s_prev2 = s_prev;
+            s_prev = s;
+        }
+        let power = (s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2).max(0.0);
+        out[b] = power.sqrt() / (nf * 0.25);
+    }
+    out
+}
+
+fn spawn_capture() -> Option<Child> {
+    let pw = Command::new("pw-cat")
+        .args([
+            "--record",
+            "--format",
+            "f32",
+            "--rate",
+            "16000",
+            "--channels",
+            "1",
+            "--stream-properties",
+            "stream.capture.sink=true",
+            "-",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    if let Ok(child) = pw {
+        return Some(child);
+    }
+    Command::new("parec")
+        .args([
+            "--format=float32le",
+            "--rate=16000",
+            "--channels=1",
+            "--device=@DEFAULT_MONITOR@",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+}
+
+/// Shared, live-updating audio spectrum snapshot.
+pub struct AudioSpectrum {
+    bands: Arc<Mutex<[f32; BANDS]>>,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl AudioSpectrum {
+    /// Create a static spectrum (useful for unit tests without audio hardware).
+    pub fn fixed(values: [f32; BANDS]) -> Self {
+        Self {
+            bands: Arc::new(Mutex::new(values)),
+            stop: Arc::new(AtomicBool::new(true)),
+            worker: None,
+        }
+    }
+
+    /// Start capturing desktop audio monitor output in a background thread.
+    pub fn start() -> Self {
+        let bands = Arc::new(Mutex::new([0.0f32; BANDS]));
+        let stop = Arc::new(AtomicBool::new(false));
+        let bands_bg = bands.clone();
+        let stop_bg = stop.clone();
+
+        let worker = thread::spawn(move || {
+            let mut smooth = [0.0f32; BANDS];
+            let mut auto_gain = 0.25f32;
+            let mut raw = vec![0u8; FRAME_SAMPLES * 4];
+            let mut samples = vec![0.0f32; FRAME_SAMPLES];
+
+            while !stop_bg.load(Ordering::Relaxed) {
+                let Some(mut child) = spawn_capture() else {
+                    thread::sleep(Duration::from_secs(2));
+                    continue;
+                };
+                let Some(mut stdout) = child.stdout.take() else {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    thread::sleep(Duration::from_secs(2));
+                    continue;
+                };
+
+                while !stop_bg.load(Ordering::Relaxed) {
+                    if stdout.read_exact(&mut raw).is_err() {
+                        break;
+                    }
+                    for (i, chunk) in raw.as_chunks::<4>().0.iter().enumerate() {
+                        samples[i] = f32::from_le_bytes(*chunk);
+                    }
+                    let frame = compute_bands(&samples, SAMPLE_RATE);
+                    let peak = frame.iter().copied().fold(0.0f32, f32::max);
+                    auto_gain = (auto_gain * 0.985).max(peak).max(0.08);
+                    for i in 0..BANDS {
+                        let norm = (frame[i] / auto_gain).clamp(0.0, 1.0);
+                        smooth[i] = if norm > smooth[i] {
+                            smooth[i] * 0.35 + norm * 0.65
+                        } else {
+                            smooth[i] * 0.82 + norm * 0.18
+                        };
+                    }
+                    if let Ok(mut guard) = bands_bg.lock() {
+                        *guard = smooth;
+                    }
+                }
+
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        });
+
+        Self {
+            bands,
+            stop,
+            worker: Some(worker),
+        }
+    }
+
+    pub fn snapshot(&self) -> [f32; BANDS] {
+        self.bands.lock().map(|g| *g).unwrap_or([0.0; BANDS])
+    }
+}
+
+impl Drop for AudioSpectrum {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_produces_zeros() {
+        let samples = vec![0.0f32; FRAME_SAMPLES];
+        let bands = compute_bands(&samples, SAMPLE_RATE);
+        assert!(bands.iter().all(|&b| b == 0.0));
+    }
+
+    #[test]
+    fn sine_wave_peaks_near_its_band() {
+        let freq = 384.0f32; // exact center of band 6
+        let samples: Vec<f32> = (0..FRAME_SAMPLES)
+            .map(|i| (std::f32::consts::TAU * freq * i as f32 / SAMPLE_RATE).sin())
+            .collect();
+        let bands = compute_bands(&samples, SAMPLE_RATE);
+        let peak_idx = bands
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i)
+            .unwrap();
+        assert!(
+            (5..=7).contains(&peak_idx),
+            "expected peak near band 6 (384 Hz), got band {peak_idx}: {bands:?}"
+        );
+        assert!(bands[peak_idx] > bands[0] * 3.0);
+        assert!(bands[peak_idx] > bands[BANDS - 1] * 3.0);
+    }
+}

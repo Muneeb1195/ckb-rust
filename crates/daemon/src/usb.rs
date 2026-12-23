@@ -14,6 +14,9 @@ use rusb::{Context, DeviceHandle, Direction, TransferType, UsbContext};
 
 use crate::transport::{Transport, TransportError};
 
+/// Callback invoked with raw packets read from the auxiliary HID endpoint.
+pub type InputCallback = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 fn io(e: impl std::fmt::Display) -> TransportError {
     TransportError(e.to_string())
 }
@@ -127,6 +130,7 @@ fn find_aux_input(device: &rusb::Device<Context>, vendor_iface: u8) -> Option<(u
 fn start_drainer(
     device: &rusb::Device<Context>,
     vendor_iface: u8,
+    on_input: Option<InputCallback>,
 ) -> Result<Option<Drainer>, TransportError> {
     let Some((aux_iface, aux_ep)) = find_aux_input(device, vendor_iface) else {
         return Ok(None);
@@ -145,7 +149,14 @@ fn start_drainer(
         let mut buf = [0u8; 64];
         while !stop_thread.load(Ordering::Relaxed) {
             match aux.read_interrupt(aux_ep, &mut buf, Duration::from_millis(200)) {
-                Ok(_) | Err(rusb::Error::Timeout) => {}
+                Ok(n) => {
+                    if n > 0 {
+                        if let Some(cb) = &on_input {
+                            cb(&buf[..n]);
+                        }
+                    }
+                }
+                Err(rusb::Error::Timeout) => {}
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         }
@@ -160,6 +171,16 @@ fn start_drainer(
 impl UsbTransport {
     /// Open a device by VID/PID and claim its vendor interface.
     pub fn open(vid: u16, pid: u16) -> Result<Self, TransportError> {
+        Self::open_with_input(vid, pid, None)
+    }
+
+    /// Open a device by VID/PID, forwarding auxiliary HID input packets to
+    /// `on_input` while draining the endpoint.
+    pub fn open_with_input(
+        vid: u16,
+        pid: u16,
+        on_input: Option<InputCallback>,
+    ) -> Result<Self, TransportError> {
         let ctx = Context::new().map_err(io)?;
         let device = ctx
             .devices()
@@ -179,7 +200,7 @@ impl UsbTransport {
         handle.claim_interface(eps.interface).map_err(io)?;
 
         // Keep the auxiliary input endpoint drained while we drive lighting.
-        let drainer = start_drainer(&device, eps.interface)?;
+        let drainer = start_drainer(&device, eps.interface, on_input)?;
 
         Ok(Self {
             handle,

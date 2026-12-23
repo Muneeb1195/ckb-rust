@@ -3,10 +3,17 @@
 //! The binary in `main.rs` wires these together; frontends talk to the
 //! daemon through `org.ckb.Daemon1`.
 
+pub mod audio;
+pub mod backend;
 pub mod device;
 pub mod effects;
 pub mod engine;
+pub mod input;
 pub mod lighting;
+pub mod profiles;
+pub mod reactive;
+pub mod screen;
 pub mod service;
 pub mod transport;
+pub mod tray;
 pub mod usb;

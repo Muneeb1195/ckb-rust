@@ -17,6 +17,7 @@ vid = 0x1b1c
 pid = 0x1bc5
 protocol = "bragi"
 leds = 193
+keymap = "k100"
 capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys", "wheel", "onboard_macros"]
 
 [[device]]
@@ -25,6 +26,7 @@ vid = 0x1b1c
 pid = 0x1b7c
 protocol = "bragi"
 leds = 193
+keymap = "k100"
 capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys", "wheel", "onboard_macros"]
 
 [[device]]
@@ -33,4 +35,50 @@ vid = 0x1b1c
 pid = 0x1b7d
 protocol = "bragi"
 leds = 193
+keymap = "k100"
 capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys", "wheel", "onboard_macros"]
+
+[[device]]
+name = "K70 Pro RGB"
+vid = 0x1b1c
+pid = 0x1bb3
+protocol = "bragi"
+leds = 193
+keymap = "k70_pro"
+capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys"]
+
+[[device]]
+name = "K70 Pro RGB Optical"
+vid = 0x1b1c
+pid = 0x1bd4
+protocol = "bragi"
+leds = 193
+keymap = "k70_pro"
+capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys"]
+
+[[device]]
+name = "K70 TKL RGB"
+vid = 0x1b1c
+pid = 0x1b73
+protocol = "bragi"
+leds = 193
+keymap = "k70_tkl"
+capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys"]
+
+[[device]]
+name = "K70 TKL Champ Optical"
+vid = 0x1b1c
+pid = 0x1bb9
+protocol = "bragi"
+leds = 193
+keymap = "k70_tkl"
+capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate", "media_keys"]
+
+[[device]]
+name = "K65 Mini RGB"
+vid = 0x1b1c
+pid = 0x1baf
+protocol = "bragi"
+leds = 123
+keymap = "k65_mini"
+capabilities = ["per_key_rgb", "hardware_profiles", "polling_rate"]

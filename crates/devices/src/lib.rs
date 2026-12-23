@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
+pub mod keymap;
 pub mod protocol;
 
 /// Wire protocol family.
@@ -76,6 +77,9 @@ pub struct DeviceEntry {
     /// Number of addressable LEDs (0 when unknown or not applicable).
     #[serde(default)]
     pub leds: u32,
+    /// Optional compiled-in keymap name (e.g. `"k100"`).
+    #[serde(default)]
+    pub keymap: Option<String>,
     #[serde(default)]
     pub capabilities: Vec<Capability>,
 }
@@ -129,6 +133,12 @@ pub fn devices() -> &'static [DeviceEntry] {
 /// Look up a device interface by USB vendor/product id.
 pub fn find(vid: u16, pid: u16) -> Option<&'static DeviceEntry> {
     table().iter().find(|d| d.vid == vid && d.pid == pid)
+}
+
+/// Look up the compiled-in keymap for a device by USB vendor/product id.
+pub fn keymap_for(vid: u16, pid: u16) -> Option<&'static keymap::Keymap> {
+    let entry = find(vid, pid)?;
+    keymap::Keymap::by_name(entry.keymap.as_deref()?)
 }
 
 #[cfg(test)]

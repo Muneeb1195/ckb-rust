@@ -6,7 +6,11 @@
 //! `ckb-daemon --probe` talks to the device directly (read-only) and prints
 //! its identity - useful for bring-up without the D-Bus service.
 
+use std::sync::{Arc, OnceLock};
+
 use ckb_daemon::device::BragiDevice;
+use ckb_daemon::input::{BindingStore, InputRouter};
+use ckb_daemon::profiles::ProfileStore;
 use ckb_daemon::service::{DeviceInfo, Manager};
 use ckb_daemon::usb::UsbTransport;
 use ckb_devices::protocol::bragi::property;
@@ -113,31 +117,104 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("another ckb-daemon is already running ({reply:?})").into());
     }
 
-    // Optional effect engine: opens the device only when an effect is applied.
-    let mut engine = None;
+    // Spawn a lazy engine for every attached Bragi device (falling back to the
+    // K100 ID if none are plugged in at startup).
+    let mut engines = std::collections::HashMap::new();
+    let mut keymaps = std::collections::HashMap::new();
+    let mut primary_engine = None;
+    let mut active_id = String::new();
+    let mut router = None;
+
     if args.iter().any(|a| a == "--engine") {
-        let entry = find(0x1b1c, 0x1bc5).ok_or("K100 not in device table")?;
-        engine = Some(ckb_daemon::engine::spawn(entry.vid, entry.pid));
-        println!("effect engine ready (org.ckb.Daemon1 SetEffect)");
+        let mut bragi_entries: Vec<&'static DeviceEntry> = attached
+            .iter()
+            .copied()
+            .filter(|e| e.protocol == ckb_devices::Protocol::Bragi)
+            .collect();
+        if bragi_entries.is_empty() {
+            if let Some(k100) = find(0x1b1c, 0x1bc5) {
+                bragi_entries.push(k100);
+            }
+        }
+        // Put devices with a compiled-in keymap first so they become primary.
+        bragi_entries.sort_by_key(|e| if e.keymap.is_some() { 0 } else { 1 });
+
+        for (idx, entry) in bragi_entries.into_iter().enumerate() {
+            let id = format!("{:04x}:{:04x}", entry.vid, entry.pid);
+            let km = ckb_devices::keymap_for(entry.vid, entry.pid);
+            if let Some(json) = km.and_then(|k| serde_json::to_string(k).ok()) {
+                keymaps.insert(id.clone(), json);
+            }
+            if idx == 0 {
+                let router_slot: Arc<OnceLock<Arc<InputRouter>>> = Arc::new(OnceLock::new());
+                let router_cb_slot = router_slot.clone();
+                let on_input: ckb_daemon::usb::InputCallback = Arc::new(move |pkt| {
+                    if let Some(r) = router_cb_slot.get() {
+                        r.handle_raw_packet(pkt);
+                    }
+                });
+                let handle =
+                    ckb_daemon::engine::spawn_with_input(entry.vid, entry.pid, Some(on_input));
+                let input_router = Arc::new(InputRouter::new(
+                    handle.clone(),
+                    km,
+                    BindingStore::user_default(),
+                    ProfileStore::user_default(),
+                ));
+                let _ = router_slot.set(input_router.clone());
+                router = Some(input_router);
+                primary_engine = Some(handle.clone());
+                active_id = id.clone();
+                engines.insert(id, handle);
+            } else {
+                engines.insert(id, ckb_daemon::engine::spawn(entry.vid, entry.pid));
+            }
+        }
+        println!(
+            "effect engine ready ({} device(s), active: {active_id})",
+            engines.len()
+        );
     }
 
-    let manager = Manager::new(
+    let manager = Manager::with_engines(
         attached.iter().map(|e| DeviceInfo::from(*e)).collect(),
-        engine.clone(),
+        true,
+        engines.clone(),
+        keymaps,
+        router,
+        active_id,
     );
     conn.object_server().at("/org/ckb/Daemon", manager).await?;
     println!("ckb-daemon listening on org.ckb.Daemon");
 
-    // Graceful shutdown so the engine can restore the keyboard's mode.
+    let shutdown = Arc::new(tokio::sync::Notify::new());
+    if !args.iter().any(|a| a == "--no-tray") {
+        let device_name = attached
+            .first()
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| "No device".to_string());
+        if let Err(e) = ckb_daemon::tray::register(
+            &conn,
+            device_name,
+            primary_engine,
+            ProfileStore::user_default(),
+            shutdown.clone(),
+        )
+        .await
+        {
+            eprintln!("tray: failed to initialize ({e})");
+        }
+    }
+
+    // Graceful shutdown so every engine can restore hardware mode.
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {},
         _ = sigterm.recv() => {},
+        _ = shutdown.notified() => {},
     }
-    if let Some(engine) = engine {
-        // Blocks until the worker has restored hardware mode and released
-        // the device.
-        engine.shutdown();
+    for (_, handle) in engines {
+        handle.shutdown();
     }
     Ok(())
 }
