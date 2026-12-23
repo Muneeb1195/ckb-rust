@@ -75,7 +75,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let manager = Manager::new(attached.iter().map(|e| DeviceInfo::from(*e)).collect());
+    // Optional effect engine: owns the device on a worker thread.
+    let mut engine = None;
+    if args.iter().any(|a| a == "--engine") {
+        let entry = find(0x1b1c, 0x1bc5).ok_or("K100 not in device table")?;
+        let transport = UsbTransport::open(entry.vid, entry.pid)?;
+        let dev = BragiDevice::new(transport);
+        engine = Some(ckb_daemon::engine::spawn(dev));
+        println!("effect engine running (org.ckb.Daemon1 SetEffect)");
+    }
+
+    let manager = Manager::new(
+        attached.iter().map(|e| DeviceInfo::from(*e)).collect(),
+        engine.clone(),
+    );
     let _conn = zbus::connection::Builder::session()?
         .name("org.ckb.Daemon")?
         .serve_at("/org/ckb/Daemon", manager)?
@@ -83,6 +96,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     println!("ckb-daemon listening on org.ckb.Daemon");
 
-    std::future::pending::<()>().await;
+    // Graceful shutdown so the engine can restore the keyboard's mode.
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        _ = sigterm.recv() => {},
+    }
+    if let Some(engine) = engine {
+        engine.shutdown();
+        // Give the worker a frame or two to restore hardware mode.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
     Ok(())
 }

@@ -37,6 +37,21 @@ impl Effect for Rainbow {
     }
 }
 
+/// Fade a color in and out, `speed` cycles per second.
+#[derive(Debug, Clone, Copy)]
+pub struct Breathing {
+    pub color: Rgb,
+    pub speed: f32,
+}
+
+impl Effect for Breathing {
+    fn render(&mut self, t: f32, leds: usize) -> Vec<Rgb> {
+        let level = ((t * self.speed * std::f32::consts::TAU).sin() + 1.0) / 2.0;
+        let c = self.color.map(|v| (f32::from(v) * level) as u8);
+        vec![c; leds]
+    }
+}
+
 /// Convert hue (0..1), saturation and value to RGB.
 pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb {
     let i = (h * 6.0).floor();
@@ -81,5 +96,21 @@ mod tests {
         assert_eq!(hsv_to_rgb(1.0 / 3.0, 1.0, 1.0), [0, 255, 0]);
         assert_eq!(hsv_to_rgb(2.0 / 3.0, 1.0, 1.0), [0, 0, 255]);
         assert_eq!(hsv_to_rgb(0.0, 0.0, 1.0), [255, 255, 255]);
+    }
+
+    #[test]
+    fn breathing_oscillates() {
+        let mut e = Breathing {
+            color: [200, 100, 50],
+            speed: 1.0,
+        };
+        let frames: Vec<_> = (0..4).map(|i| e.render(i as f32 * 0.25, 2)).collect();
+        assert!(frames.iter().all(|f| f.len() == 2 && f[0] == f[1]));
+        assert!(frames[0] != frames[1]);
+        // brightness stays within the base color
+        assert!(frames
+            .iter()
+            .flatten()
+            .all(|c| c[0] <= 200 && c[1] <= 100 && c[2] <= 50));
     }
 }

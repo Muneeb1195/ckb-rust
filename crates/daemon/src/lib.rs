@@ -5,6 +5,7 @@
 
 pub mod device;
 pub mod effects;
+pub mod engine;
 pub mod lighting;
 pub mod service;
 pub mod transport;

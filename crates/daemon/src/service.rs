@@ -1,8 +1,10 @@
-//! D-Bus service exposing attached devices.
+//! D-Bus service exposing attached devices and the effect engine.
 //!
 //! Interface `org.ckb.Daemon1` on `/org/ckb/Daemon`, owned as `org.ckb.Daemon`.
 
 use zbus::interface;
+
+use crate::engine::{EffectSpec, EngineHandle};
 
 /// A device as seen over D-Bus.
 #[derive(Debug, Clone)]
@@ -32,11 +34,18 @@ impl From<&ckb_devices::DeviceEntry> for DeviceInfo {
 /// Service state.
 pub struct Manager {
     devices: Vec<DeviceInfo>,
+    engine: Option<EngineHandle>,
 }
 
 impl Manager {
-    pub fn new(devices: Vec<DeviceInfo>) -> Self {
-        Self { devices }
+    pub fn new(devices: Vec<DeviceInfo>, engine: Option<EngineHandle>) -> Self {
+        Self { devices, engine }
+    }
+
+    fn engine(&self) -> Result<&EngineHandle, zbus::fdo::Error> {
+        self.engine.as_ref().ok_or_else(|| {
+            zbus::fdo::Error::Failed("engine not running (start ckb-daemon with --engine)".into())
+        })
     }
 }
 
@@ -61,6 +70,35 @@ impl Manager {
     async fn device_count(&self) -> u32 {
         self.devices.len() as u32
     }
+
+    /// Set the running effect: off, rainbow, static:#rrggbb, breathing:#rrggbb.
+    /// Returns the canonical effect name.
+    async fn set_effect(&self, spec: String) -> Result<String, zbus::fdo::Error> {
+        let parsed = EffectSpec::parse(&spec).ok_or_else(|| {
+            zbus::fdo::Error::InvalidArgs(format!(
+                "unknown effect spec '{spec}' (use off, rainbow, static:#rrggbb, breathing:#rrggbb)"
+            ))
+        })?;
+        self.engine()?
+            .set(parsed.clone())
+            .map_err(zbus::fdo::Error::Failed)?;
+        Ok(parsed.name())
+    }
+
+    /// Name of the effect currently applied.
+    async fn current_effect(&self) -> String {
+        self.engine
+            .as_ref()
+            .map(EngineHandle::current)
+            .unwrap_or_default()
+    }
+
+    /// Set the hardware brightness level (0-3).
+    async fn set_brightness(&self, level: u8) -> Result<(), zbus::fdo::Error> {
+        self.engine()?
+            .brightness(level)
+            .map_err(zbus::fdo::Error::Failed)
+    }
 }
 
 #[cfg(test)]
@@ -74,5 +112,11 @@ mod tests {
         assert_eq!(info.id, "1b1c:1bc5");
         assert_eq!(info.protocol, "bragi");
         assert!(info.capabilities.contains("per_key_rgb"));
+    }
+
+    #[test]
+    fn manager_without_engine_reports_error() {
+        let m = Manager::new(Vec::new(), None);
+        assert!(m.engine().is_err());
     }
 }
