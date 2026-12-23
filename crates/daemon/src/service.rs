@@ -288,7 +288,11 @@ impl Manager {
             )));
         }
         let engine = self.engine()?.clone();
-        run_engine(engine, move |e| e.brightness(level)).await
+        run_engine(engine, move |e| e.brightness(level)).await?;
+        if let Some(router) = &self.router {
+            router.on_brightness_changed();
+        }
+        Ok(())
     }
 
     /// Current brightness level (0-3).
@@ -311,6 +315,9 @@ impl Manager {
         }
         let engine = self.engine()?.clone();
         run_engine(engine, move |e| e.brightness_percent(pct)).await?;
+        if let Some(router) = &self.router {
+            router.on_brightness_changed();
+        }
         self.emit_state(&emitter).await;
         Ok(())
     }

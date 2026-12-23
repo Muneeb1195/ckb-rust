@@ -62,12 +62,19 @@ pub fn save_last_state(effect: &str, brightness_pct: u8) {
     );
 }
 
+/// K100 Control Wheel ring LEDs in clockwise order starting at 12 o'clock.
+pub const WHEEL_RING_LEDS: [usize; 8] = [189, 182, 183, 184, 185, 186, 187, 188];
+
 /// Hardware status indicator LEDs overlaid on top of any active software effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Indicators {
     pub win_lock: bool,
     pub wheel_color: Rgb,
     pub show_wheel: bool,
+    /// When `Some(0..=100)`, renders a clockwise gauge across the 8 ring LEDs.
+    pub wheel_level: Option<u8>,
+    /// When `true`, tints the Control Wheel ring dim red to indicate mute.
+    pub wheel_muted: bool,
 }
 
 impl Default for Indicators {
@@ -76,6 +83,8 @@ impl Default for Indicators {
             win_lock: false,
             wheel_color: [0, 210, 255],
             show_wheel: true,
+            wheel_level: None,
+            wheel_muted: false,
         }
     }
 }
@@ -89,8 +98,21 @@ pub fn apply_indicators(colors: &mut [Rgb], ind: Indicators, has_k100_layout: bo
         colors[114] = [255, 25, 25];
     }
     if ind.show_wheel && colors.len() > 189 {
-        for led in &mut colors[182..=189] {
-            *led = ind.wheel_color;
+        if ind.wheel_muted {
+            for &led_idx in &WHEEL_RING_LEDS {
+                colors[led_idx] = [120, 15, 15];
+            }
+        } else if let Some(pct) = ind.wheel_level {
+            let filled = f32::from(pct.min(100)) / 100.0 * 8.0;
+            for (slot, &led_idx) in WHEEL_RING_LEDS.iter().enumerate() {
+                let frac = (filled - slot as f32).clamp(0.0, 1.0);
+                let scale = 0.10 + 0.90 * frac;
+                colors[led_idx] = ind.wheel_color.map(|c| (f32::from(c) * scale).round() as u8);
+            }
+        } else {
+            for &led_idx in &WHEEL_RING_LEDS {
+                colors[led_idx] = ind.wheel_color;
+            }
         }
     }
 }
@@ -979,11 +1001,66 @@ mod tests {
             win_lock: true,
             wheel_color: [0, 210, 255],
             show_wheel: true,
+            wheel_level: None,
+            wheel_muted: false,
         };
         apply_indicators(&mut frame, ind, true);
         assert_eq!(frame[114], [255, 25, 25]);
         assert_eq!(frame[182], [0, 210, 255]);
         assert_eq!(frame[189], [0, 210, 255]);
         assert_eq!(frame[4], [10, 10, 10]);
+
+        // 50% gauge lights the first 4 clockwise LEDs fully and dims the rest to 10%.
+        let mut half = vec![[0u8, 0, 0]; LEDS];
+        apply_indicators(
+            &mut half,
+            Indicators {
+                win_lock: false,
+                wheel_color: [0, 200, 100],
+                show_wheel: true,
+                wheel_level: Some(50),
+                wheel_muted: false,
+            },
+            true,
+        );
+        for &led in &WHEEL_RING_LEDS[..4] {
+            assert_eq!(half[led], [0, 200, 100]);
+        }
+        for &led in &WHEEL_RING_LEDS[4..] {
+            assert_eq!(half[led], [0, 20, 10]);
+        }
+
+        // 0% dims all 8 LEDs; muted tints all 8 dim red.
+        let mut zero = vec![[0u8, 0, 0]; LEDS];
+        apply_indicators(
+            &mut zero,
+            Indicators {
+                win_lock: false,
+                wheel_color: [100, 200, 250],
+                show_wheel: true,
+                wheel_level: Some(0),
+                wheel_muted: false,
+            },
+            true,
+        );
+        for &led in &WHEEL_RING_LEDS {
+            assert_eq!(zero[led], [10, 20, 25]);
+        }
+
+        let mut muted = vec![[0u8, 0, 0]; LEDS];
+        apply_indicators(
+            &mut muted,
+            Indicators {
+                win_lock: false,
+                wheel_color: [0, 200, 255],
+                show_wheel: true,
+                wheel_level: Some(80),
+                wheel_muted: true,
+            },
+            true,
+        );
+        for &led in &WHEEL_RING_LEDS {
+            assert_eq!(muted[led], [120, 15, 15]);
+        }
     }
 }

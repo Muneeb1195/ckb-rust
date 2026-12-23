@@ -430,6 +430,85 @@ impl Drop for GrabGuard {
 /// Callback invoked whenever a hardware button changes daemon state.
 pub type StateNotify = Arc<dyn Fn() + Send + Sync>;
 
+/// What live hardware/OS level the active Control Wheel profile should display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WheelLevelSource {
+    None,
+    KeyboardBrightness,
+    SystemVolume,
+    ScreenBrightness,
+}
+
+fn action_level_source(action: &Action) -> WheelLevelSource {
+    match action {
+        Action::BrightnessStep { .. } => WheelLevelSource::KeyboardBrightness,
+        Action::System {
+            action: SystemAction::VolumeUp | SystemAction::VolumeDown,
+        } => WheelLevelSource::SystemVolume,
+        Action::System {
+            action: SystemAction::ScreenBrightnessUp | SystemAction::ScreenBrightnessDown,
+        } => WheelLevelSource::ScreenBrightness,
+        _ => WheelLevelSource::None,
+    }
+}
+
+fn wheel_level_source(profile: &WheelProfile) -> WheelLevelSource {
+    let cw = action_level_source(&profile.cw);
+    if cw != WheelLevelSource::None {
+        cw
+    } else {
+        action_level_source(&profile.ccw)
+    }
+}
+
+/// Parse `wpctl get-volume @DEFAULT_AUDIO_SINK@` output into `(percent, muted)`.
+pub fn parse_wpctl_volume(output: &str) -> Option<(u8, bool)> {
+    let muted = output.contains("[MUTED]");
+    let num = output.split_whitespace().nth(1)?.parse::<f32>().ok()?;
+    if !num.is_finite() {
+        return None;
+    }
+    let pct = (num * 100.0).round().clamp(0.0, 100.0) as u8;
+    Some((pct, muted))
+}
+
+fn read_system_volume() -> Option<(u8, bool)> {
+    let out = Command::new("wpctl")
+        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if out.status.success() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Some(parsed) = parse_wpctl_volume(&text) {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+fn read_screen_brightness() -> Option<u8> {
+    let entries = fs::read_dir("/sys/class/backlight").ok()?;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let cur: f32 = fs::read_to_string(dir.join("brightness"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        let max: f32 = fs::read_to_string(dir.join("max_brightness"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        if max > 0.0 {
+            return Some(((cur / max) * 100.0).round().clamp(0.0, 100.0) as u8);
+        }
+    }
+    None
+}
+
 /// Routes auxiliary Bragi HID packets to configured actions or built-in
 /// K100 defaults (`ctrlwheelb`, `profswitch`, `light`, `lock`, Control Wheel).
 pub struct InputRouter {
@@ -440,6 +519,8 @@ pub struct InputRouter {
     emitter: Arc<Mutex<Option<UinputEmitter>>>,
     emitter_failed: AtomicBool,
     win_lock: AtomicBool,
+    wheel_level_cache: Arc<Mutex<(Option<u8>, bool)>>,
+    volume_poll_pending: Arc<AtomicBool>,
     engine: EngineHandle,
     profiles: ProfileStore,
     profile_cursor: AtomicUsize,
@@ -454,12 +535,7 @@ impl InputRouter {
         profiles: ProfileStore,
     ) -> Self {
         let initial = store.load().unwrap_or_default();
-        engine.set_indicators(Indicators {
-            win_lock: false,
-            wheel_color: initial.current_wheel_profile().color,
-            show_wheel: true,
-        });
-        Self {
+        let router = Self {
             config: Arc::new(Mutex::new(initial)),
             store,
             keymap,
@@ -467,11 +543,15 @@ impl InputRouter {
             emitter: Arc::new(Mutex::new(None)),
             emitter_failed: AtomicBool::new(false),
             win_lock: AtomicBool::new(false),
+            wheel_level_cache: Arc::new(Mutex::new((None, false))),
+            volume_poll_pending: Arc::new(AtomicBool::new(false)),
             engine,
             profiles,
             profile_cursor: AtomicUsize::new(0),
             on_state_change: Mutex::new(None),
-        }
+        };
+        router.sync_indicators();
+        router
     }
 
     pub fn set_state_notifier(&self, cb: StateNotify) {
@@ -487,16 +567,71 @@ impl InputRouter {
         }
     }
 
+    pub fn on_brightness_changed(&self) {
+        self.sync_indicators();
+    }
+
+    fn schedule_volume_refresh(&self, delay_ms: u64) {
+        if self.volume_poll_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let flag = self.volume_poll_pending.clone();
+        let cache = self.wheel_level_cache.clone();
+        let cfg = self.config.clone();
+        let engine = self.engine.clone();
+        let win_lock = self.win_lock.load(Ordering::Relaxed);
+        thread::spawn(move || {
+            if delay_ms > 0 {
+                thread::sleep(Duration::from_millis(delay_ms));
+            }
+            let result = read_system_volume();
+            flag.store(false, Ordering::Release);
+            if let Some((pct, muted)) = result {
+                if let Ok(mut g) = cache.lock() {
+                    *g = (Some(pct), muted);
+                }
+                if let Ok(c) = cfg.lock() {
+                    let profile = c.current_wheel_profile();
+                    if wheel_level_source(&profile) == WheelLevelSource::SystemVolume {
+                        engine.set_indicators(Indicators {
+                            win_lock,
+                            wheel_color: profile.color,
+                            show_wheel: true,
+                            wheel_level: Some(pct),
+                            wheel_muted: muted,
+                        });
+                    }
+                }
+            }
+        });
+    }
+
     fn sync_indicators(&self) {
-        let wheel_color = self
+        let profile = self
             .config
             .lock()
-            .map(|c| c.current_wheel_profile().color)
-            .unwrap_or([0, 210, 255]);
+            .map(|c| c.current_wheel_profile())
+            .unwrap_or_else(|_| default_wheel_profiles().remove(0));
+        let (wheel_level, wheel_muted) = match wheel_level_source(&profile) {
+            WheelLevelSource::None => (None, false),
+            WheelLevelSource::KeyboardBrightness => {
+                (Some(self.engine.current_brightness_percent()), false)
+            }
+            WheelLevelSource::ScreenBrightness => (read_screen_brightness(), false),
+            WheelLevelSource::SystemVolume => {
+                self.schedule_volume_refresh(0);
+                self.wheel_level_cache
+                    .lock()
+                    .map(|g| *g)
+                    .unwrap_or((None, false))
+            }
+        };
         self.engine.set_indicators(Indicators {
             win_lock: self.win_lock.load(Ordering::Relaxed),
-            wheel_color,
+            wheel_color: profile.color,
             show_wheel: true,
+            wheel_level,
+            wheel_muted,
         });
     }
 
@@ -746,16 +881,24 @@ impl InputRouter {
     }
 
     fn handle_dial(&self, delta: i32) {
-        let action = self
+        let (action, source) = self
             .config
             .lock()
             .ok()
             .map(|c| {
                 let p = c.current_wheel_profile();
-                if delta > 0 { p.cw } else { p.ccw }
-            });
+                let src = wheel_level_source(&p);
+                let act = if delta > 0 { p.cw } else { p.ccw };
+                (act, src)
+            })
+            .unzip();
         if let Some(action) = action {
             self.dispatch_action(action);
+        }
+        match source.unwrap_or(WheelLevelSource::None) {
+            WheelLevelSource::SystemVolume => self.schedule_volume_refresh(50),
+            WheelLevelSource::ScreenBrightness => self.sync_indicators(),
+            _ => {}
         }
     }
 
@@ -797,6 +940,7 @@ impl InputRouter {
                     _ => 0,
                 };
                 self.engine.set_brightness_percent_async(next);
+                self.sync_indicators();
                 self.notify_state();
             }
             "lock" => {
@@ -873,6 +1017,9 @@ impl InputRouter {
     fn dispatch_system(&self, action: SystemAction) {
         if let Some(code) = system_action_key_code(action) {
             self.with_emitter(|em| em.tap_key(code));
+            if action == SystemAction::Mute {
+                self.schedule_volume_refresh(50);
+            }
             return;
         }
         match action {
@@ -907,6 +1054,7 @@ impl InputRouter {
         let cur = i32::from(self.engine.current_brightness_percent());
         let next = (cur + delta).clamp(0, 100) as u8;
         self.engine.set_brightness_percent_async(next);
+        self.sync_indicators();
         self.notify_state();
     }
 
@@ -1022,5 +1170,24 @@ mod tests {
                 action: SystemAction::MicMute
             }
         );
+    }
+
+    #[test]
+    fn parse_wpctl_volume_and_detect_level_sources() {
+        assert_eq!(parse_wpctl_volume("Volume: 0.40\n"), Some((40, false)));
+        assert_eq!(
+            parse_wpctl_volume("Volume: 0.65 [MUTED]\n"),
+            Some((65, true))
+        );
+        assert_eq!(parse_wpctl_volume("Volume: 1.25"), Some((100, false)));
+        assert_eq!(parse_wpctl_volume("garbage"), None);
+
+        let profiles = default_wheel_profiles();
+        assert_eq!(wheel_level_source(&profiles[0]), WheelLevelSource::SystemVolume);
+        assert_eq!(
+            wheel_level_source(&profiles[1]),
+            WheelLevelSource::KeyboardBrightness
+        );
+        assert_eq!(wheel_level_source(&profiles[2]), WheelLevelSource::None);
     }
 }
