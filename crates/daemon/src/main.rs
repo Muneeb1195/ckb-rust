@@ -124,7 +124,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut primary_engine = None;
     let mut active_id = String::new();
     let mut router: Option<Arc<InputRouter>> = None;
-    let mut _grab_guard = None;
+    let grab_guard: Arc<std::sync::Mutex<Option<ckb_rust_daemon::input::GrabGuard>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let shutdown_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (state_tx, mut state_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
 
     if args.iter().any(|a| a == "--engine") {
@@ -168,7 +170,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = tx_notify.send(());
                 }));
                 if !args.iter().any(|a| a == "--no-grab") {
-                    _grab_guard = input_router.start_evdev_grab();
+                    if let Some(g) = input_router.start_evdev_grab() {
+                        *grab_guard.lock().unwrap() = Some(g);
+                    } else {
+                        let router_retry = input_router.clone();
+                        let guard_slot = grab_guard.clone();
+                        let stop_retry = shutdown_flag.clone();
+                        tokio::spawn(async move {
+                            for _ in 0..10 {
+                                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                                if stop_retry.load(std::sync::atomic::Ordering::Relaxed) {
+                                    break;
+                                }
+                                if let Some(g) = router_retry.start_evdev_grab() {
+                                    *guard_slot.lock().unwrap() = Some(g);
+                                    break;
+                                }
+                            }
+                        });
+                    }
                 }
                 let _ = router_slot.set(input_router.clone());
                 router = Some(input_router);
@@ -260,7 +280,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ = sigterm.recv() => {},
         _ = shutdown.notified() => {},
     }
-    drop(_grab_guard);
+    shutdown_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    drop(grab_guard.lock().unwrap().take());
     for (_, handle) in engines {
         handle.shutdown();
     }

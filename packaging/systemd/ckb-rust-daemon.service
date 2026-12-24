@@ -1,7 +1,7 @@
 [Unit]
 Description=ckb-rust daemon (Corsair device driver)
 Documentation=https://github.com/ckb-next/ckb-next
-After=dbus.service
+After=dbus.service graphical-session.target
 
 [Service]
 Type=simple
@@ -10,6 +10,7 @@ Type=simple
 ExecStart=%h/.local/bin/ckb-rust-daemon --engine
 Restart=on-failure
 RestartSec=2
+TimeoutStopSec=5
 
 [Install]
 WantedBy=default.target

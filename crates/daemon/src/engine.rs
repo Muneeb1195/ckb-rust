@@ -326,9 +326,14 @@ fn attach<T: Transport>(
     mut dev: BragiDevice<T>,
     restore_mode: Option<u16>,
 ) -> Result<Session<T>, Error> {
-    let previous_mode = match restore_mode {
+    let raw_mode = match restore_mode {
         Some(mode) => mode,
         None => dev.get(bragi::property::MODE)? as u16,
+    };
+    let previous_mode = if raw_mode == bragi::mode::SOFTWARE {
+        bragi::mode::HARDWARE
+    } else {
+        raw_mode
     };
     dev.set(bragi::property::MODE, bragi::mode::SOFTWARE)?;
 
@@ -881,6 +886,36 @@ mod tests {
         let last = sent.last().expect("packets were sent");
         assert_eq!(last[1], bragi::command::SET);
         assert_eq!(last[2], bragi::property::MODE);
+    }
+
+    #[test]
+    fn detach_restores_hardware_when_device_was_in_software_mode() {
+        let mut get_mode_resp = vec![0u8; bragi::JUMBO_PACKET_SIZE];
+        get_mode_resp[1] = bragi::command::GET;
+        get_mode_resp[3..7].copy_from_slice(&u32::from(bragi::mode::SOFTWARE).to_le_bytes());
+
+        let shared = Arc::new(Mutex::new(FakeTransport::new(vec![get_mode_resp])));
+        let shared2 = shared.clone();
+        let engine = spawn_with(None, LEDS, move || {
+            Ok(BragiDevice::new(ScriptTransport {
+                shared: shared2.clone(),
+                send_budget: None,
+            }))
+        });
+
+        engine.set(EffectSpec::Static([1, 2, 3])).unwrap();
+        engine.set(EffectSpec::Off).unwrap();
+        engine.shutdown();
+
+        let sent = &shared.lock().unwrap().sent;
+        let last = sent.last().expect("packets were sent");
+        assert_eq!(last[1], bragi::command::SET);
+        assert_eq!(last[2], bragi::property::MODE);
+        assert_eq!(
+            u16::from_le_bytes([last[4], last[5]]),
+            bragi::mode::HARDWARE,
+            "detach must never restore software mode"
+        );
     }
 
     #[test]

@@ -288,6 +288,69 @@ fn menu_item_value(item: MenuItem) -> OwnedValue {
     OwnedValue::try_from(Value::from(item)).expect("MenuItem converts to OwnedValue")
 }
 
+const SESSION_ENV_KEYS: [&str; 8] = [
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE",
+    "XDG_RUNTIME_DIR",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "QT_QPA_PLATFORM",
+];
+
+fn parse_systemd_env(output: &str) -> Vec<(String, String)> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let (key, val) = line.split_once('=')?;
+            if SESSION_ENV_KEYS.contains(&key) && !val.is_empty() {
+                Some((key.to_string(), val.to_string()))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn session_display_env() -> Vec<(String, String)> {
+    let mut env = Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| parse_systemd_env(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+
+    let has_display = env
+        .iter()
+        .any(|(k, _)| k == "WAYLAND_DISPLAY" || k == "DISPLAY")
+        || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+
+    if !has_display {
+        let runtime_dir = env
+            .iter()
+            .find(|(k, _)| k == "XDG_RUNTIME_DIR")
+            .map(|(_, v)| PathBuf::from(v))
+            .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from));
+        if let Some(dir) = runtime_dir {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let s = name.to_string_lossy();
+                    if s.starts_with("wayland-") && !s.ends_with(".lock") {
+                        env.push(("WAYLAND_DISPLAY".into(), s.into_owned()));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    env
+}
+
 /// Resolve and spawn `ckb-rust-gui` detached from the daemon.
 pub fn launch_gui() {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -305,9 +368,10 @@ pub fn launch_gui() {
         .unwrap_or_else(|| PathBuf::from("ckb-rust-gui"));
 
     match Command::new(&bin)
+        .envs(session_display_env())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .spawn()
     {
         Ok(_) => {}
@@ -674,6 +738,39 @@ mod tests {
         assert_eq!(
             low.get("toggle-state").and_then(|v| i32::try_from(v).ok()),
             Some(0)
+        );
+    }
+
+    #[test]
+    fn parse_systemd_env_filters_display_and_session_vars() {
+        let raw = "\
+HOME=/home/user
+PATH=/usr/bin
+WAYLAND_DISPLAY=wayland-0
+DISPLAY=:0
+XDG_CURRENT_DESKTOP=KDE
+XDG_SESSION_TYPE=wayland
+XDG_RUNTIME_DIR=/run/user/1000
+XAUTHORITY=/run/user/1000/xauth
+DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+QT_QPA_PLATFORM=
+UNRELATED=ignored=value
+";
+        let parsed = parse_systemd_env(raw);
+        assert_eq!(
+            parsed,
+            vec![
+                ("WAYLAND_DISPLAY".into(), "wayland-0".into()),
+                ("DISPLAY".into(), ":0".into()),
+                ("XDG_CURRENT_DESKTOP".into(), "KDE".into()),
+                ("XDG_SESSION_TYPE".into(), "wayland".into()),
+                ("XDG_RUNTIME_DIR".into(), "/run/user/1000".into()),
+                ("XAUTHORITY".into(), "/run/user/1000/xauth".into()),
+                (
+                    "DBUS_SESSION_BUS_ADDRESS".into(),
+                    "unix:path=/run/user/1000/bus".into()
+                ),
+            ]
         );
     }
 }
