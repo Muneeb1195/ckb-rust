@@ -79,10 +79,21 @@ impl BusState {
 
     async fn proxy(&self) -> Result<DaemonProxy<'static>, String> {
         let conn = self.connection().await?;
-        DaemonProxy::builder(&conn)
-            .build()
-            .await
-            .map_err(|e| e.to_string())
+        match DaemonProxy::builder(&conn).build().await {
+            Ok(p) => Ok(p),
+            Err(_) => {
+                *self.conn.lock().await = None;
+                let fresh = self.connection().await?;
+                DaemonProxy::builder(&fresh)
+                    .build()
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    async fn reset(&self) {
+        *self.conn.lock().await = None;
     }
 }
 
@@ -130,12 +141,18 @@ fn poll_hz(index: u8) -> u32 {
 
 #[tauri::command]
 async fn devices(state: tauri::State<'_, BusState>) -> Result<Vec<Device>, String> {
-    let listed = state
-        .proxy()
-        .await?
-        .list_devices()
-        .await
-        .map_err(|e| e.to_string())?;
+    let listed = match state.proxy().await?.list_devices().await {
+        Ok(list) => list,
+        Err(first_err) => {
+            state.reset().await;
+            state
+                .proxy()
+                .await?
+                .list_devices()
+                .await
+                .map_err(|_| first_err.to_string())?
+        }
+    };
     Ok(listed
         .into_iter()
         .map(|(id, name, protocol, capabilities)| Device {
@@ -438,7 +455,10 @@ fn spawn_state_listener(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let Ok(conn) = connect_daemon_bus().await else {
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                })
+                .await;
                 continue;
             };
             let Ok(proxy) = zbus::Proxy::new(
@@ -449,11 +469,17 @@ fn spawn_state_listener(app: tauri::AppHandle) {
             )
             .await
             else {
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                })
+                .await;
                 continue;
             };
             let Ok(mut stream) = proxy.receive_signal("StateChanged").await else {
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                })
+                .await;
                 continue;
             };
             while let Some(msg) = std::future::poll_fn(|cx| {
@@ -475,7 +501,10 @@ fn spawn_state_listener(app: tauri::AppHandle) {
                     );
                 }
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            let _ = tauri::async_runtime::spawn_blocking(|| {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            })
+            .await;
         }
     });
 }

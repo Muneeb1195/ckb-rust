@@ -845,7 +845,7 @@ async fn daemon_proxy(conn: &zbus::Connection) -> zbus::Result<zbus::Proxy<'stat
     .await
 }
 
-async fn connect_daemon_bus() -> Result<zbus::Connection, Box<dyn std::error::Error>> {
+async fn connect_daemon_bus() -> zbus::Result<zbus::Connection> {
     if let Ok(sys) = zbus::Connection::system().await {
         if let Ok(dbus) = DBusProxy::new(&sys).await {
             if let Ok(bus_name) = zbus::names::BusName::try_from(BUS_NAME) {
@@ -855,7 +855,7 @@ async fn connect_daemon_bus() -> Result<zbus::Connection, Box<dyn std::error::Er
             }
         }
     }
-    Ok(zbus::Connection::session().await?)
+    zbus::Connection::session().await
 }
 
 fn push_volume_if_available(conn: &zbus::Connection, rt: &tokio::runtime::Handle) {
@@ -983,35 +983,45 @@ pub async fn run_tray_only() -> Result<(), Box<dyn std::error::Error>> {
 
     // Watch `StateChanged` to refresh cache + sync PipeWire volume/mute state.
     let state_ev = state.clone();
-    let conn_ev = daemon_conn.clone();
     let rt_ev = rt.clone();
     tokio::spawn(async move {
-        if let Ok(proxy) = daemon_proxy(&conn_ev).await {
-            if let Ok(mut stream) = proxy.receive_signal("StateChanged").await {
-                while crate::config::next_stream_item(&mut stream).await.is_some() {
-                    state_ev.sync_remote().await;
-                    push_volume_if_available(&conn_ev, &rt_ev);
+        loop {
+            if let Ok(conn_ev) = connect_daemon_bus().await {
+                if let Ok(proxy) = daemon_proxy(&conn_ev).await {
+                    if let Ok(mut stream) = proxy.receive_signal("StateChanged").await {
+                        state_ev.sync_remote().await;
+                        push_volume_if_available(&conn_ev, &rt_ev);
+                        while crate::config::next_stream_item(&mut stream).await.is_some() {
+                            state_ev.sync_remote().await;
+                            push_volume_if_available(&conn_ev, &rt_ev);
+                        }
+                    }
                 }
             }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
     });
 
     // Watch `RunUserCommand` so `Action::Command` bindings run as the user, never root.
-    let conn_cmd = daemon_conn.clone();
     tokio::spawn(async move {
-        if let Ok(proxy) = daemon_proxy(&conn_cmd).await {
-            if let Ok(mut stream) = proxy.receive_signal("RunUserCommand").await {
-                while let Some(msg) = crate::config::next_stream_item(&mut stream).await {
-                    if let Ok(cmd) = msg.body().deserialize::<String>() {
-                        let _ = Command::new("sh")
-                            .args(["-c", &cmd])
-                            .stdin(Stdio::null())
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .spawn();
+        loop {
+            if let Ok(conn_cmd) = connect_daemon_bus().await {
+                if let Ok(proxy) = daemon_proxy(&conn_cmd).await {
+                    if let Ok(mut stream) = proxy.receive_signal("RunUserCommand").await {
+                        while let Some(msg) = crate::config::next_stream_item(&mut stream).await {
+                            if let Ok(cmd) = msg.body().deserialize::<String>() {
+                                let _ = Command::new("sh")
+                                    .args(["-c", &cmd])
+                                    .stdin(Stdio::null())
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::null())
+                                    .spawn();
+                            }
+                        }
                     }
                 }
             }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
     });
 

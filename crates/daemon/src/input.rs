@@ -1112,7 +1112,7 @@ impl InputRouter {
         match action {
             SystemAction::LockScreen => {
                 let _ = Command::new("loginctl")
-                    .arg("lock-session")
+                    .arg("lock-sessions")
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())

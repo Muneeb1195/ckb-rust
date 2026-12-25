@@ -30,6 +30,11 @@ install -m 755 "$BIN_DIR/ckb-rust-daemon" /usr/local/bin/ckb-rust-daemon
 install -m 755 "$BIN_DIR/ckb-rust" /usr/local/bin/ckb-rust
 install -m 755 "$GUI_BIN" /usr/local/bin/ckb-rust-gui
 
+if [[ -f "$SCRIPT_DIR/ckb-rust.desktop" ]]; then
+  install -d /usr/local/share/applications
+  install -m 644 "$SCRIPT_DIR/ckb-rust.desktop" /usr/local/share/applications/ckb-rust.desktop
+fi
+
 echo "Installing D-Bus policy and systemd system unit..."
 install -d /etc/dbus-1/system.d
 install -m 644 "$SCRIPT_DIR/dbus/org.ckb.Rust.Daemon.conf" /etc/dbus-1/system.d/org.ckb.Rust.Daemon.conf

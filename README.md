@@ -1,72 +1,78 @@
 # ckb-rust
 
-**Goal:** a Linux driver for the full ckb-next device list with iCUE-grade
-device features, a lean always-on daemon and an on-demand modern GUI.
+A lean, native Rust Linux driver for Corsair keyboards and mice — featuring a
+system-level daemon (`Before=display-manager.service`), a lightweight
+user-session tray companion, a CLI, and an on-demand Tauri 2 GUI.
 
-A Rust daemon + device tables ported from [ckb-next] (GPL-2.0), a D-Bus API,
-and a Tauri GUI that only runs while you are configuring.
+Device tables and protocol codecs (Bragi, NXP, legacy) are ported from
+[ckb-next] (GPL-2.0). Tested on the Corsair K100 RGB Optical-Mechanical
+(`1b1c:1bc5`).
 
-## Status
+## Features
 
-Working bring-up on the K100 RGB: device tables for all 89 ckb-next devices,
-all three protocol codecs (Bragi, NXP, legacy), real USB transport, live
-lighting effects controlled over D-Bus. See [docs/DESIGN.md](docs/DESIGN.md).
+- **16 Lighting Effects + Layers:** Off, Solid, Rainbow, Breathing, Wave,
+  Gradient, Pulse, Comet, Visor, Raindrops, Reactive, Ripple, Audio (PipeWire /
+  PulseAudio spectrum), Screen Ambilight, Thermal, Load, Per-Key painting, and
+  composited zone-masked layers.
+- **Key Remapping & Macros:** Full remapping for physical keys (G1–G6, media,
+  volume, modifiers, alphanums) to system actions, shortcuts/combos, mouse
+  clicks/scroll, macros, text typing, profile switching, or shell commands
+  (executed safely as the logged-in user, never `root`).
+- **Control Wheel Profiles:** Customizable modes, ring colors, cycle order, and
+  live 8-LED ring gauge synced to volume, keyboard brightness, or screen
+  brightness.
+- **Hardware Controls:** Proper Win-Lock with dedicated indicator LED, polling
+  rate (`125–8000 Hz`), wireless battery status, fine brightness (`0–100%`), and
+  saved profiles with `.ckb` import.
+- **System Daemon + User Tray:** Runs as a root system service before the login
+  screen so keyboards initialize cleanly with no `usbhid` lockscreen freeze or
+  `/dev/uinput` permission races.
 
 ## Layout
 
 ```
 crates/
-  devices/   # device tables, protocol codecs (bragi, nxp, legacy)
-  daemon/    # always-on driver: USB IO, effect engine, D-Bus API
-  cli/       # 'ckb-rust' command line
-gui/         # Tauri app (on demand) + static UI
+  devices/   # device tables, keymaps, protocol codecs (bragi, nxp, legacy)
+  daemon/    # USB IO, effect engine, evdev/uinput router, D-Bus API, --tray-only
+  cli/       # 'ckb-rust' command line client
+gui/         # on-demand Tauri 2 app + minimalist obsidian UI
 tools/       # port_devices.py: regenerate tables from a ckb-next checkout
-packaging/   # udev rules, systemd user unit
+packaging/   # systemd units, D-Bus policy, udev rules, desktop file, installer
 docs/        # design notes
 ```
 
-## Build
+## Build & Install
 
-Requires a Rust toolchain and, for the GUI, webkit2gtk-4.1 + GTK3 headers.
-
-```sh
-cargo build
-cargo test
-
-# GUI
-cd gui/src-tauri && cargo build
-```
-
-## Usage
-
-The daemon serves `org.ckb.Rust.Daemon1` on the session bus (a user unit is
-provided in `packaging/systemd`):
+Requires a Rust toolchain and, for the GUI, `webkit2gtk-4.1` + GTK3 headers.
 
 ```sh
-ckb-rust-daemon --engine &     # take the device and run the effect engine
-ckb-rust list                  # attached devices
-ckb-rust effect rainbow        # off | rainbow | static:#rrggbb | breathing:#rrggbb | wave:#rrggbb | gradient:#a-#b
-ckb-rust effect 'rainbow@60,breathing:#ff0000@40'   # composited layers
-ckb-rust brightness 3
-ckb-rust effect off
+cargo test --workspace
+cargo build --release --workspace
+cargo build --release --manifest-path gui/src-tauri/Cargo.toml
+
+# Install system daemon, D-Bus policy, user tray, binaries, and .desktop launcher
+sudo ./packaging/install-system.sh
 ```
 
-`ckb-rust-daemon --probe` reads the device identity without starting the service;
-`ckb-rust-daemon --lighting-test 8` applies a rainbow for 8 seconds and restores;
-`ckb-rust-daemon --hardware` returns the keyboard to its hardware lighting mode
-(for example after the daemon was killed while an effect was running).
+## CLI Usage
+
+```sh
+ckb-rust list                       # attached devices
+ckb-rust info                       # firmware, mode, brightness, polling rate
+ckb-rust effect rainbow             # switch lighting effect
+ckb-rust effect 'rainbow@100,static:#ff0000@100~add|@wasd'
+ckb-rust brightness 75%             # 0-3 or 0%-100%
+ckb-rust winlock on|off
+ckb-rust wheel volume|brightness|scroll|track|zoom
+ckb-rust profile save Work
+ckb-rust profile apply Work
+ckb-rust effect off                 # return to hardware mode
+```
 
 **K100 firmware note:** in software lighting mode the K100 sends key-state
-reports on its auxiliary vendor input interface (interface 2, endpoint
-`0x83`) in addition to the normal keyboard interface. If that endpoint is not
-read, its buffer fills as you type and the firmware wedges: lights and all
-input freeze until the keyboard is physically replugged. The USB transport
-claims that interface and drains it in a background thread whenever a
-software effect is active. Upstream ckb-next avoids the same hang by reading
-all of the keyboard's interrupt-IN endpoints. Any future transport or device
-backend must keep this requirement in mind.
-
-Device access needs the udev rule in `packaging/udev` (installed as
-`/etc/udev/rules.d/70-ckb-rust.rules`).
+reports on its auxiliary vendor input interface (interface 2, endpoint `0x83`)
+in addition to the normal keyboard interface. The USB transport continuously
+drains that endpoint on a dedicated thread so the firmware never wedges while
+typing.
 
 [ckb-next]: https://github.com/ckb-next/ckb-next

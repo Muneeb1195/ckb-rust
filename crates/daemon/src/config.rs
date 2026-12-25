@@ -1,4 +1,4 @@
-//! Shared config directory resolution, legacy migration, and atomic JSON I/O.
+//! Shared config directory resolution and atomic JSON I/O.
 
 use std::fs;
 use std::future::poll_fn;
@@ -10,8 +10,6 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 const APP_DIR: &str = "ckb-rust";
-const LEGACY_APP_DIR: &str = "ckb-parity";
-const MIGRATED_FILES: &[&str] = &["state.json", "bindings.json", "profiles.json"];
 
 static CONFIG_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -46,54 +44,18 @@ pub fn xdg_config_home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".config"))
 }
 
-/// Copy legacy config files from `old_dir` into `new_dir` when `new_dir` does
-/// not yet exist. Never deletes the legacy directory.
-pub fn migrate_dir_if_needed(old_dir: &Path, new_dir: &Path) -> bool {
-    if new_dir.exists() || !old_dir.is_dir() {
-        return false;
-    }
-    if fs::create_dir_all(new_dir).is_err() {
-        return false;
-    }
-    let mut copied = false;
-    for name in MIGRATED_FILES {
-        let src = old_dir.join(name);
-        let dst = new_dir.join(name);
-        if src.is_file() && !dst.exists() && fs::copy(&src, &dst).is_ok() {
-            copied = true;
-        }
-    }
-    copied
-}
-
 /// Resolved config directory (`--config-dir`/`--system` override,
-/// `CKB_RUST_CONFIG_DIR` env var, or `$XDG_CONFIG_HOME/ckb-rust` with a
-/// one-time copy migration from `ckb-parity` on first access).
+/// `CKB_RUST_CONFIG_DIR` env var, or `$XDG_CONFIG_HOME/ckb-rust`).
 pub fn config_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         let env_dir = std::env::var_os("CKB_RUST_CONFIG_DIR").map(PathBuf::from);
         let base = xdg_config_home();
-        let resolved = resolve_config_dir(
+        resolve_config_dir(
             CONFIG_OVERRIDE.get().map(PathBuf::as_path),
             env_dir.as_deref(),
             &base,
-        );
-        if CONFIG_OVERRIDE.get().is_none()
-            && env_dir
-                .as_deref()
-                .is_none_or(|p| p.as_os_str().is_empty())
-        {
-            let old_dir = base.join(LEGACY_APP_DIR);
-            if migrate_dir_if_needed(&old_dir, &resolved) {
-                eprintln!(
-                    "ckb-rust: migrated config from {} to {}",
-                    old_dir.display(),
-                    resolved.display()
-                );
-            }
-        }
-        resolved
+        )
     })
     .as_path()
 }
@@ -167,25 +129,5 @@ mod tests {
             xdg.join("ckb-rust")
         );
         assert_eq!(resolve_config_dir(None, None, xdg), xdg.join("ckb-rust"));
-    }
-
-    #[test]
-    fn migrates_legacy_dir_once() {
-        let root = temp_dir("migrate");
-        let old_dir = root.join("ckb-parity");
-        let new_dir = root.join("ckb-rust");
-        fs::create_dir_all(&old_dir).unwrap();
-        fs::write(old_dir.join("state.json"), r#"{"brightness":2}"#).unwrap();
-        fs::write(old_dir.join("profiles.json"), "[]").unwrap();
-
-        assert!(migrate_dir_if_needed(&old_dir, &new_dir));
-        assert!(new_dir.join("state.json").is_file());
-        assert!(new_dir.join("profiles.json").is_file());
-        // Original legacy directory stays untouched.
-        assert!(old_dir.join("state.json").is_file());
-        // Second call is a no-op because new_dir already exists.
-        assert!(!migrate_dir_if_needed(&old_dir, &new_dir));
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

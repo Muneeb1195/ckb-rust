@@ -854,6 +854,12 @@ function loadBindEditor(keyId) {
     ? state.capturedCodes.map((c) => `#${c}`).join(" + ")
     : "None";
   $("macro-summary").textContent = `${state.macroSteps.length} steps`;
+  document.querySelectorAll("#quick-actions-grid .qa-tile").forEach((tile) => {
+    tile.classList.toggle(
+      "active",
+      Boolean(action && action.type === "system" && action.action === tile.dataset.sys)
+    );
+  });
   updateBindFormVisibility();
 }
 
@@ -866,8 +872,9 @@ function renderWheelProfiles() {
     .map(
       (p, i) => `
       <div class="wheel-row ${p.id === state.wheelMode ? "active" : ""}" data-idx="${i}">
-        <label class="wheel-toggle" title="Include in wheel button cycle">
+        <label class="toggle-switch" title="Include in wheel button cycle">
           <input type="checkbox" data-role="wheel-enable" ${p.enabled ? "checked" : ""} />
+          <span class="toggle-track"></span>
         </label>
         <span class="wheel-dot" style="background:${rgbToHex(p.color)}"></span>
         <button class="wheel-name-btn" data-role="wheel-activate" type="button">
