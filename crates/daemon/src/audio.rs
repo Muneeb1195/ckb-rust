@@ -135,17 +135,42 @@ fn configure_user_audio_env(cmd: &mut Command) {
         return;
     }
     if let Some(uid) = find_pipewire_runtime_uid() {
-        let gid = unsafe {
+        let runtime = format!("/run/user/{uid}");
+        let (gid, home, user) = unsafe {
             let pw = libc::getpwuid(uid);
             if pw.is_null() {
-                uid
+                (uid, None, None)
             } else {
-                (*pw).pw_gid
+                let dir = if (*pw).pw_dir.is_null() {
+                    None
+                } else {
+                    std::ffi::CStr::from_ptr((*pw).pw_dir)
+                        .to_str()
+                        .ok()
+                        .map(str::to_owned)
+                };
+                let name = if (*pw).pw_name.is_null() {
+                    None
+                } else {
+                    std::ffi::CStr::from_ptr((*pw).pw_name)
+                        .to_str()
+                        .ok()
+                        .map(str::to_owned)
+                };
+                ((*pw).pw_gid, dir, name)
             }
         };
         cmd.uid(uid)
             .gid(gid)
-            .env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"));
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .env("PIPEWIRE_RUNTIME_DIR", &runtime)
+            .env("PULSE_SERVER", format!("unix:{runtime}/pulse/native"));
+        if let Some(h) = home {
+            cmd.env("HOME", h);
+        }
+        if let Some(u) = user {
+            cmd.env("USER", u);
+        }
     }
 }
 
@@ -163,14 +188,16 @@ fn spawn_pw_cat() -> Option<Child> {
         "--latency",
         "20ms",
         "-P",
-        "stream.capture.sink=true",
+        "{ stream.capture.sink = true }",
         "-",
     ])
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
-    .stderr(Stdio::null());
+    .stderr(Stdio::inherit());
     configure_user_audio_env(&mut pw);
-    pw.spawn().ok()
+    pw.spawn().ok().inspect(|_| {
+        println!("audio: capturing via pw-cat");
+    })
 }
 
 fn spawn_parec() -> Option<Child> {
@@ -184,9 +211,11 @@ fn spawn_parec() -> Option<Child> {
     ])
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
-    .stderr(Stdio::null());
+    .stderr(Stdio::inherit());
     configure_user_audio_env(&mut pa);
-    pa.spawn().ok()
+    pa.spawn().ok().inspect(|_| {
+        println!("audio: capturing via parec (@DEFAULT_MONITOR@)");
+    })
 }
 
 fn spawn_capture(use_parec: bool) -> Option<Child> {
@@ -230,7 +259,7 @@ impl AudioSpectrum {
             let mut samples = [0.0f32; FRAME_SAMPLES];
             let mut bank = GoertzelBank::new(SAMPLE_RATE);
 
-            let mut use_parec = false;
+            let mut use_parec = true;
             while !stop_bg.load(Ordering::Relaxed) {
                 let Some(mut child) = spawn_capture(use_parec) else {
                     use_parec = !use_parec;
