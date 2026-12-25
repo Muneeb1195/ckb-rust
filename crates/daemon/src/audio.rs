@@ -5,6 +5,7 @@
 //! log-spaced frequency bands using a Hann-windowed Goertzel DFT bank.
 
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -107,39 +108,80 @@ pub fn compute_bands(samples: &[f32], sample_rate: f32) -> [f32; BANDS] {
     out
 }
 
+/// Find an active desktop user's UID owning a PipeWire or PulseAudio socket.
+fn find_pipewire_runtime_uid() -> Option<u32> {
+    let entries = std::fs::read_dir("/run/user").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Ok(uid) = name.to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if uid == 0 {
+            continue;
+        }
+        let path = entry.path();
+        if path.join("pipewire-0").exists() || path.join("pulse/native").exists() {
+            return Some(uid);
+        }
+    }
+    None
+}
+
+fn configure_user_audio_env(cmd: &mut Command) {
+    if std::env::var_os("XDG_RUNTIME_DIR").is_some() {
+        return;
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    if let Some(uid) = find_pipewire_runtime_uid() {
+        let gid = unsafe {
+            let pw = libc::getpwuid(uid);
+            if pw.is_null() {
+                uid
+            } else {
+                (*pw).pw_gid
+            }
+        };
+        cmd.uid(uid)
+            .gid(gid)
+            .env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"));
+    }
+}
+
 fn spawn_capture() -> Option<Child> {
-    let pw = Command::new("pw-cat")
-        .args([
-            "--record",
-            "--format",
-            "f32",
-            "--rate",
-            "16000",
-            "--channels",
-            "1",
-            "--stream-properties",
-            "stream.capture.sink=true",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    if let Ok(child) = pw {
+    let mut pw = Command::new("pw-cat");
+    pw.args([
+        "--record",
+        "--format",
+        "f32",
+        "--rate",
+        "16000",
+        "--channels",
+        "1",
+        "--stream-properties",
+        "stream.capture.sink=true",
+        "-",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    configure_user_audio_env(&mut pw);
+    if let Ok(child) = pw.spawn() {
         return Some(child);
     }
-    Command::new("parec")
-        .args([
-            "--format=float32le",
-            "--rate=16000",
-            "--channels=1",
-            "--device=@DEFAULT_MONITOR@",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
+    let mut pa = Command::new("parec");
+    pa.args([
+        "--format=float32le",
+        "--rate=16000",
+        "--channels=1",
+        "--device=@DEFAULT_MONITOR@",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    configure_user_audio_env(&mut pa);
+    pa.spawn().ok()
 }
 
 /// Shared, live-updating audio spectrum snapshot.

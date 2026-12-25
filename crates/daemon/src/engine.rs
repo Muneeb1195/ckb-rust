@@ -172,12 +172,24 @@ pub struct EngineHandle {
     current: Arc<Mutex<String>>,
     brightness_pct: Arc<Mutex<u8>>,
     indicators: Arc<Mutex<Indicators>>,
+    reactive: Arc<ReactiveState>,
     worker: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl EngineHandle {
     pub fn set(&self, spec: EffectSpec) -> Result<(), String> {
         self.call(|ack| Command::Set(spec, Some(ack)))
+    }
+
+    /// Record a physical evdev key press for Reactive & Ripple effects.
+    /// Used by `InputRouter` while `EVIOCGRAB` blocks secondary evdev readers.
+    pub fn note_key_press(&self, code: u16) {
+        self.reactive.note_key_code(code);
+    }
+
+    /// Record a generic key press (e.g. G-keys, media buttons) for Reactive effects.
+    pub fn note_key(&self) {
+        self.reactive.note_key();
     }
 
     pub fn set_indicators(&self, ind: Indicators) {
@@ -773,6 +785,7 @@ where
     let brightness_pct = Arc::new(Mutex::new(100u8));
     let indicators = Arc::new(Mutex::new(Indicators::default()));
     let layout = keymap.map(Layout::from_keymap).unwrap_or_default();
+    let reactive = Arc::new(ReactiveState::new());
     let worker = Worker {
         open,
         session: None,
@@ -787,7 +800,7 @@ where
         pending_brightness: None,
         last_brightness_write: Instant::now() - Duration::from_secs(1),
         indicators: indicators.clone(),
-        reactive: Arc::new(ReactiveState::new()),
+        reactive: reactive.clone(),
         keymap,
         layout,
         leds,
@@ -803,6 +816,7 @@ where
         current,
         brightness_pct,
         indicators,
+        reactive,
         worker: Arc::new(Mutex::new(Some(handle))),
     }
 }
@@ -1035,6 +1049,33 @@ mod tests {
             .unwrap();
         std::thread::sleep(Duration::from_millis(80));
         assert_eq!(engine.current(), "reactive:#101010-#ffffff");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn note_key_press_drives_reactive_and_ripple_frames() {
+        let shared = Arc::new(Mutex::new(FakeTransport::default()));
+        let shared2 = shared.clone();
+        let km = Keymap::by_name("k100").expect("k100 keymap exists");
+        let engine = spawn_with(Some(km), LEDS, move || {
+            Ok(BragiDevice::new(ScriptTransport {
+                shared: shared2.clone(),
+                send_budget: None,
+            }))
+        });
+
+        for spec in ["reactive:#000000-#ffffff", "ripple:#000000-#ffffff"] {
+            shared.lock().unwrap().sent.clear();
+            engine.set(EffectSpec::parse(spec).unwrap()).unwrap();
+            engine.note_key_press(17); // KEY_W
+            std::thread::sleep(Duration::from_millis(120));
+            let has_lit_write = shared.lock().unwrap().sent.iter().any(|p| {
+                p.len() > 10
+                    && p[1] == bragi::command::WRITE_DATA
+                    && p[7..].iter().any(|&b| b > 0)
+            });
+            assert!(has_lit_write, "expected lit frame for {spec} after KEY_W press");
+        }
         engine.shutdown();
     }
 

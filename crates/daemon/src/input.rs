@@ -808,6 +808,9 @@ impl InputRouter {
     }
 
     fn handle_evdev_key(&self, code: u16, value: i32) {
+        if value == 1 {
+            self.engine.note_key_press(code);
+        }
         if self.win_lock.load(Ordering::Relaxed) && (code == KEY_LEFTMETA || code == KEY_RIGHTMETA)
         {
             return;
@@ -985,6 +988,7 @@ impl InputRouter {
     }
 
     fn handle_key_press(&self, key_id: &str) {
+        self.engine.note_key();
         let explicit = self
             .config
             .lock()
