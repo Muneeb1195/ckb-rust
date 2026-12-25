@@ -24,6 +24,9 @@ use crate::profiles::ProfileStore;
 const SNI_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
 const BUS_NAME: &str = "org.ckb.Rust.Daemon";
+const GUI_BUS_NAME: &str = "org.ckb.Rust.Gui";
+const GUI_BUS_PATH: &str = "/org/ckb/Rust/Gui";
+const GUI_BUS_IFACE: &str = "org.ckb.Rust.Gui1";
 const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
@@ -90,6 +93,7 @@ pub struct TrayState {
     shutdown: Arc<Notify>,
     revision: Arc<AtomicU32>,
     profile_names: Arc<Mutex<Vec<String>>>,
+    session_conn: Option<zbus::Connection>,
 }
 
 impl TrayState {
@@ -108,6 +112,7 @@ impl TrayState {
             shutdown,
             revision: Arc::new(AtomicU32::new(1)),
             profile_names: Arc::new(Mutex::new(Vec::new())),
+            session_conn: None,
         }
     }
 
@@ -122,7 +127,13 @@ impl TrayState {
             shutdown,
             revision: Arc::new(AtomicU32::new(1)),
             profile_names: Arc::new(Mutex::new(Vec::new())),
+            session_conn: None,
         }
+    }
+
+    fn with_session_conn(mut self, conn: zbus::Connection) -> Self {
+        self.session_conn = Some(conn);
+        self
     }
 
     fn is_remote(&self) -> bool {
@@ -372,7 +383,7 @@ impl TrayState {
 
     fn handle_click(&self, id: i32) {
         match id {
-            MENU_OPEN => launch_gui(),
+            MENU_OPEN => toggle_or_launch_gui(self.session_conn.clone(), "Show"),
             MENU_QUIT => self.shutdown.notify_one(),
             MENU_BRIGHTNESS_BASE..=24 => {
                 let level = (id - MENU_BRIGHTNESS_BASE) as u8;
@@ -543,6 +554,27 @@ fn session_display_env() -> Vec<(String, String)> {
     env
 }
 
+async fn call_gui_method(session: &zbus::Connection, method: &str) -> bool {
+    session
+        .call_method(Some(GUI_BUS_NAME), GUI_BUS_PATH, Some(GUI_BUS_IFACE), method, &())
+        .await
+        .is_ok()
+}
+
+fn toggle_or_launch_gui(session: Option<zbus::Connection>, method: &'static str) {
+    if let Some(conn) = session {
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                if !call_gui_method(&conn, method).await {
+                    launch_gui();
+                }
+            });
+            return;
+        }
+    }
+    launch_gui();
+}
+
 /// Resolve and spawn `ckb-rust-gui` detached from the daemon.
 pub fn launch_gui() {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -659,6 +691,11 @@ impl StatusNotifierItem {
     }
 
     async fn activate(&self, _x: i32, _y: i32) {
+        if let Some(ref conn) = self.state.session_conn {
+            if call_gui_method(conn, "Toggle").await {
+                return;
+            }
+        }
         launch_gui();
     }
 
@@ -926,7 +963,8 @@ pub async fn register(
     profiles: ProfileStore,
     shutdown: Arc<Notify>,
 ) -> zbus::Result<()> {
-    let state = TrayState::new(device_name, engine, profiles, shutdown);
+    let state = TrayState::new(device_name, engine, profiles, shutdown)
+        .with_session_conn(conn.clone());
     conn.object_server()
         .at(SNI_PATH, StatusNotifierItem { state: state.clone() })
         .await?;
@@ -962,7 +1000,8 @@ pub async fn run_tray_only() -> Result<(), Box<dyn std::error::Error>> {
     let cache = Arc::new(Mutex::new(RemoteCache::default()));
     let rt = tokio::runtime::Handle::current();
     let shutdown = Arc::new(Notify::new());
-    let state = TrayState::new_remote(daemon_conn.clone(), cache, rt.clone(), shutdown.clone());
+    let state = TrayState::new_remote(daemon_conn.clone(), cache, rt.clone(), shutdown.clone())
+        .with_session_conn(session.clone());
     state.sync_remote().await;
     push_volume_if_available(&daemon_conn, &rt);
 

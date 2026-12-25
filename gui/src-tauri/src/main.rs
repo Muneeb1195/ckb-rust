@@ -5,8 +5,43 @@
 
 use serde::Serialize;
 use tauri::async_runtime::Mutex;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use zbus::proxy;
+
+const GUI_BUS_NAME: &str = "org.ckb.Rust.Gui";
+const GUI_BUS_PATH: &str = "/org/ckb/Rust/Gui";
+const GUI_BUS_IFACE: &str = "org.ckb.Rust.Gui1";
+
+struct GuiBusGuard(#[allow(dead_code)] Option<zbus::Connection>);
+
+struct GuiController {
+    app: tauri::AppHandle,
+}
+
+#[zbus::interface(name = "org.ckb.Rust.Gui1")]
+impl GuiController {
+    fn show(&self) {
+        if let Some(win) = self.app.get_webview_window("main") {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+    }
+
+    fn toggle(&self) {
+        if let Some(win) = self.app.get_webview_window("main") {
+            let visible = win.is_visible().unwrap_or(false);
+            let minimized = win.is_minimized().unwrap_or(false);
+            if visible && !minimized {
+                let _ = win.hide();
+            } else {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }
+    }
+}
 
 #[proxy(
     interface = "org.ckb.Rust.Daemon1",
@@ -510,10 +545,51 @@ fn spawn_state_listener(app: tauri::AppHandle) {
 }
 
 fn main() {
+    let want_toggle = std::env::args().any(|a| a == "--toggle");
+    let claimed_conn = tauri::async_runtime::block_on(async {
+        let Ok(conn) = zbus::Connection::session().await else {
+            return Some(None);
+        };
+        let Ok(reply) = conn
+            .request_name_with_flags(
+                GUI_BUS_NAME,
+                zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+            )
+            .await
+        else {
+            return Some(None);
+        };
+        if reply != zbus::fdo::RequestNameReply::PrimaryOwner {
+            let method = if want_toggle { "Toggle" } else { "Show" };
+            let _ = conn
+                .call_method(Some(GUI_BUS_NAME), GUI_BUS_PATH, Some(GUI_BUS_IFACE), method, &())
+                .await;
+            return None;
+        }
+        Some(Some(conn))
+    });
+    let Some(gui_conn) = claimed_conn else {
+        // An existing instance was focused or toggled; exit cleanly.
+        return;
+    };
+
     tauri::Builder::default()
         .manage(BusState::default())
-        .setup(|app| {
-            spawn_state_listener(app.handle().clone());
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            if let Some(conn) = gui_conn {
+                let ctrl = GuiController {
+                    app: handle.clone(),
+                };
+                let conn_srv = conn.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = conn_srv.object_server().at(GUI_BUS_PATH, ctrl).await;
+                });
+                app.manage(GuiBusGuard(Some(conn)));
+            } else {
+                app.manage(GuiBusGuard(None));
+            }
+            spawn_state_listener(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
