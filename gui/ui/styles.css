@@ -1,25 +1,25 @@
 :root {
-  --bg: #07090d;
-  --bg-2: #0b0e14;
-  --panel: #12161d;
-  --panel-2: #171c25;
-  --panel-3: #0d1117;
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.12);
-  --text: #eef1f7;
-  --muted: #8c95a8;
-  --dim: #5f687a;
-  --accent: #4f8cff;
-  --accent-2: #8a6bff;
-  --pink: #ff4d8d;
-  --green: #3ddc97;
-  --red: #ff6b6b;
-  --c1: #4f8cff;
-  --c2: #ff4d8d;
-  --c1-rgb: 79, 140, 255;
-  --c2-rgb: 255, 77, 141;
-  --radius: 20px;
-  --sidebar: 232px;
+  --bg: #09090b;
+  --bg-2: #0c0c0f;
+  --panel: #111114;
+  --panel-2: #18181c;
+  --panel-3: #141418;
+  --border: rgba(255, 255, 255, 0.065);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --text: #fafafa;
+  --muted: #a1a1aa;
+  --dim: #71717a;
+  --accent: #3b82f6;
+  --accent-2: #8b5cf6;
+  --pink: #f43f5e;
+  --green: #10b981;
+  --red: #ef4444;
+  --c1: #3b82f6;
+  --c2: #f43f5e;
+  --c1-rgb: 59, 130, 246;
+  --c2-rgb: 244, 63, 94;
+  --radius: 14px;
+  --sidebar: 216px;
   color-scheme: dark;
 }
 
@@ -36,7 +36,7 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 13.5px/1.5 "Adwaita Sans", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -46,10 +46,7 @@ body::before {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(900px 520px at 78% -8%, rgba(79, 140, 255, 0.13), transparent 60%),
-    radial-gradient(700px 460px at 18% 112%, rgba(138, 107, 255, 0.1), transparent 60%),
-    radial-gradient(500px 320px at 100% 100%, rgba(255, 77, 141, 0.05), transparent 65%);
+  background: radial-gradient(900px 420px at 50% -10%, rgba(59, 130, 246, 0.055), transparent 65%);
   z-index: 0;
 }
 
@@ -107,11 +104,10 @@ svg {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 26px;
-  padding: 24px 16px 20px;
-  background: linear-gradient(180deg, rgba(15, 19, 26, 0.94), rgba(9, 11, 16, 0.96));
+  gap: 22px;
+  padding: 20px 14px 18px;
+  background: var(--panel);
   border-right: 1px solid var(--border);
-  backdrop-filter: blur(18px);
 }
 
 .brand {
@@ -194,10 +190,23 @@ svg {
 }
 
 .nav.active {
+  position: relative;
   color: #fff;
-  background: linear-gradient(90deg, rgba(79, 140, 255, 0.18), rgba(79, 140, 255, 0.04));
-  border-color: rgba(79, 140, 255, 0.22);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--panel-2);
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+.nav.active::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.65);
 }
 
 .nav.active svg {
@@ -427,12 +436,11 @@ svg {
 
 .card {
   position: relative;
-  background: linear-gradient(180deg, rgba(24, 29, 39, 0.88), rgba(15, 19, 26, 0.9));
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 20px;
-  box-shadow: 0 24px 48px -32px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.035);
-  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px -24px rgba(0, 0, 0, 0.85);
 }
 
 .card-head {
@@ -1662,8 +1670,7 @@ output {
   opacity: 0;
   transform: translateY(10px) scale(0.98);
   pointer-events: none;
-  transition: opacity 0.2s, transform 0.2s;
-  backdrop-filter: blur(14px);
+  transition: opacity 0.18s, transform 0.18s;
 }
 
 .toast.show {
@@ -2110,4 +2117,226 @@ output {
   height: 5px;
   border-radius: 999px;
   background: var(--green);
+}
+
+/* ───────────────────── Modern Minimalist Widgets ───────────────────── */
+
+output,
+.stat strong,
+.pill,
+#brightness-value,
+#speed-value {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Brushed aluminum K100 bezel edge */
+.keyboard-wrap {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 22px 46px -22px rgba(0, 0, 0, 0.9);
+}
+
+/* Live hover status strip below keyboard canvases */
+.kb-hover-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  margin-top: 10px;
+  padding: 5px 12px;
+  border-radius: 9px;
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.kb-hover-bar strong {
+  color: var(--text);
+  font-weight: 650;
+  font-family: ui-monospace, "JetBrains Mono", monospace;
+}
+
+/* Pill toggle switch (Win-Lock) */
+.toggle-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-track {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: #27272a;
+  border: 1px solid var(--border-strong);
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.toggle-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fafafa;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.toggle-switch input:checked + .toggle-track {
+  background: var(--accent);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.toggle-switch input:checked + .toggle-track::after {
+  transform: translateX(18px);
+}
+
+.toggle-label {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--muted);
+  min-width: 56px;
+}
+
+/* Effect category filter bar */
+.fx-filter {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+}
+
+.fx-filter .seg-btn {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  border-radius: 6.5px;
+}
+
+/* Brightness presets & color swap */
+.bright-presets {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin-top: -4px;
+}
+
+.bright-presets .chip {
+  justify-content: center;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-family: ui-monospace, "JetBrains Mono", monospace;
+}
+
+.color-tools-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.tune-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.swap-colors-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.swap-colors-btn:hover {
+  background: #222228;
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+/* Wootility-style Quick Action tiles (Keys tab) */
+.quick-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  margin: 4px 0 14px;
+}
+
+.qa-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.qa-tile:hover {
+  background: #222228;
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.qa-tile.active {
+  background: rgba(59, 130, 246, 0.16);
+  color: #fff;
+  border-color: rgba(59, 130, 246, 0.55);
+}
+
+/* Compact brightness badge on profile cards */
+.profile-effect {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-hw-btn {
+  padding: 6px 11px;
+  font-size: 12px;
+}
+
+/* Pause offscreen/hidden preview animations for zero idle CPU/GPU */
+body.anim-paused .keyboard-wrap,
+body.anim-paused .keyboard-wrap * {
+  animation-play-state: paused !important;
+}
+
+@media (max-width: 780px) {
+  .quick-actions-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

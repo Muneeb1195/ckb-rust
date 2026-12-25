@@ -13,6 +13,31 @@ const APP_DIR: &str = "ckb-rust";
 const LEGACY_APP_DIR: &str = "ckb-parity";
 const MIGRATED_FILES: &[&str] = &["state.json", "bindings.json", "profiles.json"];
 
+static CONFIG_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Explicitly override the config/state directory (used by `--system` and `--config-dir`).
+/// Must be called before the first call to [`config_dir`].
+pub fn set_config_dir(dir: PathBuf) {
+    let _ = CONFIG_OVERRIDE.set(dir);
+}
+
+/// Resolve the config directory from explicit override, env var, or XDG base.
+pub fn resolve_config_dir(
+    override_dir: Option<&Path>,
+    env_dir: Option<&Path>,
+    xdg_base: &Path,
+) -> PathBuf {
+    if let Some(dir) = override_dir {
+        return dir.to_path_buf();
+    }
+    if let Some(dir) = env_dir {
+        if !dir.as_os_str().is_empty() {
+            return dir.to_path_buf();
+        }
+    }
+    xdg_base.join(APP_DIR)
+}
+
 /// Base `$XDG_CONFIG_HOME` directory (falling back to `$HOME/.config`).
 pub fn xdg_config_home() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
@@ -41,22 +66,34 @@ pub fn migrate_dir_if_needed(old_dir: &Path, new_dir: &Path) -> bool {
     copied
 }
 
-/// Resolved user config directory (`$XDG_CONFIG_HOME/ckb-rust`), running a
-/// one-time copy migration from `ckb-parity` on first access.
+/// Resolved config directory (`--config-dir`/`--system` override,
+/// `CKB_RUST_CONFIG_DIR` env var, or `$XDG_CONFIG_HOME/ckb-rust` with a
+/// one-time copy migration from `ckb-parity` on first access).
 pub fn config_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
+        let env_dir = std::env::var_os("CKB_RUST_CONFIG_DIR").map(PathBuf::from);
         let base = xdg_config_home();
-        let new_dir = base.join(APP_DIR);
-        let old_dir = base.join(LEGACY_APP_DIR);
-        if migrate_dir_if_needed(&old_dir, &new_dir) {
-            eprintln!(
-                "ckb-rust: migrated config from {} to {}",
-                old_dir.display(),
-                new_dir.display()
-            );
+        let resolved = resolve_config_dir(
+            CONFIG_OVERRIDE.get().map(PathBuf::as_path),
+            env_dir.as_deref(),
+            &base,
+        );
+        if CONFIG_OVERRIDE.get().is_none()
+            && env_dir
+                .as_deref()
+                .is_none_or(|p| p.as_os_str().is_empty())
+        {
+            let old_dir = base.join(LEGACY_APP_DIR);
+            if migrate_dir_if_needed(&old_dir, &resolved) {
+                eprintln!(
+                    "ckb-rust: migrated config from {} to {}",
+                    old_dir.display(),
+                    resolved.display()
+                );
+            }
         }
-        new_dir
+        resolved
     })
     .as_path()
 }
@@ -110,6 +147,26 @@ mod tests {
         let loaded: Vec<String> = read_json(&path).unwrap();
         assert_eq!(loaded, data);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_config_dir_precedence() {
+        let xdg = Path::new("/home/u/.config");
+        let env = Path::new("/tmp/env-ckb");
+        let ovr = Path::new("/var/lib/ckb-rust");
+        assert_eq!(
+            resolve_config_dir(Some(ovr), Some(env), xdg),
+            PathBuf::from(ovr)
+        );
+        assert_eq!(
+            resolve_config_dir(None, Some(env), xdg),
+            PathBuf::from(env)
+        );
+        assert_eq!(
+            resolve_config_dir(None, Some(Path::new("")), xdg),
+            xdg.join("ckb-rust")
+        );
+        assert_eq!(resolve_config_dir(None, None, xdg), xdg.join("ckb-rust"));
     }
 
     #[test]

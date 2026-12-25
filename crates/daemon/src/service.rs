@@ -554,6 +554,14 @@ impl Manager {
         Ok(profile.effect)
     }
 
+    /// Accept live PipeWire volume/mute state from the user-session tray helper
+    /// when the daemon runs as a root system service.
+    async fn report_volume(&self, pct: u8, muted: bool) {
+        if let Some(router) = &self.router {
+            router.set_external_volume(pct, muted);
+        }
+    }
+
     /// Emitted whenever lighting, brightness, wheel mode, or Win-Lock changes
     /// so frontends stay synced in real time.
     #[zbus(signal)]
@@ -563,6 +571,14 @@ impl Manager {
         brightness_pct: u8,
         wheel_mode: &str,
         win_lock: bool,
+    ) -> zbus::Result<()>;
+
+    /// Emitted when running as a root system service so the user-session tray
+    /// helper executes `Action::Command` bindings as the logged-in user.
+    #[zbus(signal)]
+    pub async fn run_user_command(
+        emitter: &SignalEmitter<'_>,
+        command: &str,
     ) -> zbus::Result<()>;
 }
 

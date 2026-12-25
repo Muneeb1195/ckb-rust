@@ -74,8 +74,21 @@ commands:
     );
 }
 
+async fn connect_daemon_bus() -> Result<zbus::Connection, zbus::Error> {
+    if let Ok(sys) = zbus::Connection::system().await {
+        if let Ok(dbus) = zbus::fdo::DBusProxy::new(&sys).await {
+            if let Ok(bus_name) = zbus::names::BusName::try_from("org.ckb.Rust.Daemon") {
+                if dbus.name_has_owner(bus_name).await.unwrap_or(false) {
+                    return Ok(sys);
+                }
+            }
+        }
+    }
+    zbus::Connection::session().await
+}
+
 async fn connect() -> Result<DaemonProxy<'static>, Box<dyn std::error::Error>> {
-    let conn = zbus::Connection::session().await?;
+    let conn = connect_daemon_bus().await?;
     // Leak the connection: the process exits shortly after, and zbus proxies
     // borrow it, so this keeps lifetimes simple for a CLI.
     let conn: &'static zbus::Connection = Box::leak(Box::new(conn));

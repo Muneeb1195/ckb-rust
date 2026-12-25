@@ -46,12 +46,47 @@ pub type MenuItem = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 type Pixmap = (i32, i32, Vec<u8>);
 type ToolTip = (String, Vec<Pixmap>, String, String);
 
+/// Cached snapshot of the remote daemon state so sync D-Bus properties
+/// (`tool_tip`, `get_layout`) never block.
+#[derive(Debug, Clone)]
+struct RemoteCache {
+    device_name: String,
+    current_effect: String,
+    brightness_level: u8,
+    profile_names: Vec<String>,
+    connected: bool,
+}
+
+impl Default for RemoteCache {
+    fn default() -> Self {
+        Self {
+            device_name: "ckb-rust".into(),
+            current_effect: "off".into(),
+            brightness_level: 3,
+            profile_names: Vec::new(),
+            connected: false,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum TrayBackend {
+    Local {
+        device_name: String,
+        engine: Option<EngineHandle>,
+        profiles: ProfileStore,
+    },
+    Remote {
+        conn: zbus::Connection,
+        cache: Arc<Mutex<RemoteCache>>,
+        rt: tokio::runtime::Handle,
+    },
+}
+
 /// Shared state for the tray item and its DBusMenu.
 #[derive(Clone)]
 pub struct TrayState {
-    device_name: String,
-    engine: Option<EngineHandle>,
-    profiles: ProfileStore,
+    backend: TrayBackend,
     shutdown: Arc<Notify>,
     revision: Arc<AtomicU32>,
     profile_names: Arc<Mutex<Vec<String>>>,
@@ -65,43 +100,154 @@ impl TrayState {
         shutdown: Arc<Notify>,
     ) -> Self {
         Self {
-            device_name,
-            engine,
-            profiles,
+            backend: TrayBackend::Local {
+                device_name,
+                engine,
+                profiles,
+            },
             shutdown,
             revision: Arc::new(AtomicU32::new(1)),
             profile_names: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
+    fn new_remote(
+        conn: zbus::Connection,
+        cache: Arc<Mutex<RemoteCache>>,
+        rt: tokio::runtime::Handle,
+        shutdown: Arc<Notify>,
+    ) -> Self {
+        Self {
+            backend: TrayBackend::Remote { conn, cache, rt },
+            shutdown,
+            revision: Arc::new(AtomicU32::new(1)),
+            profile_names: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn is_remote(&self) -> bool {
+        matches!(self.backend, TrayBackend::Remote { .. })
+    }
+
+    fn controls_enabled(&self) -> bool {
+        match &self.backend {
+            TrayBackend::Local { engine, .. } => engine.is_some(),
+            TrayBackend::Remote { cache, .. } => cache.lock().is_ok_and(|c| c.connected),
+        }
+    }
+
     fn current_brightness(&self) -> u8 {
-        self.engine
-            .as_ref()
-            .map(EngineHandle::current_brightness)
-            .unwrap_or(3)
+        match &self.backend {
+            TrayBackend::Local { engine, .. } => engine
+                .as_ref()
+                .map(EngineHandle::current_brightness)
+                .unwrap_or(3),
+            TrayBackend::Remote { cache, .. } => {
+                cache.lock().map(|c| c.brightness_level).unwrap_or(3)
+            }
+        }
     }
 
     fn tooltip_description(&self) -> String {
-        let mode = match self.engine.as_ref().map(EngineHandle::current) {
-            Some(eff) if !eff.is_empty() && eff != "off" => eff,
-            Some(_) => "Hardware mode".to_string(),
-            None => "Engine inactive".to_string(),
-        };
-        format!("{} — {mode}", self.device_name)
+        match &self.backend {
+            TrayBackend::Local {
+                device_name,
+                engine,
+                ..
+            } => {
+                let mode = match engine.as_ref().map(EngineHandle::current) {
+                    Some(eff) if !eff.is_empty() && eff != "off" => eff,
+                    Some(_) => "Hardware mode".to_string(),
+                    None => "Engine inactive".to_string(),
+                };
+                format!("{device_name} — {mode}")
+            }
+            TrayBackend::Remote { cache, .. } => {
+                let Ok(c) = cache.lock() else {
+                    return "ckb-rust".to_string();
+                };
+                if !c.connected {
+                    return "ckb-rust — Daemon offline".to_string();
+                }
+                let mode = if !c.current_effect.is_empty() && c.current_effect != "off" {
+                    c.current_effect.as_str()
+                } else {
+                    "Hardware mode"
+                };
+                format!("{} — {mode}", c.device_name)
+            }
+        }
     }
 
     fn refresh_profiles(&self) -> Vec<String> {
-        let names: Vec<String> = self
-            .profiles
-            .load()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p.name)
-            .collect();
+        let names: Vec<String> = match &self.backend {
+            TrayBackend::Local { profiles, .. } => profiles
+                .load()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.name)
+                .collect(),
+            TrayBackend::Remote { cache, .. } => cache
+                .lock()
+                .map(|c| c.profile_names.clone())
+                .unwrap_or_default(),
+        };
         if let Ok(mut cached) = self.profile_names.lock() {
             *cached = names.clone();
         }
         names
+    }
+
+    async fn sync_remote(&self) {
+        let TrayBackend::Remote { conn, cache, .. } = &self.backend else {
+            return;
+        };
+        let Ok(proxy) = daemon_proxy(conn).await else {
+            if let Ok(mut c) = cache.lock() {
+                c.connected = false;
+            }
+            return;
+        };
+        let devices = proxy
+            .call::<_, _, Vec<(String, String, String, String)>>("ListDevices", &())
+            .await;
+        let Ok(devices) = devices else {
+            if let Ok(mut c) = cache.lock() {
+                c.connected = false;
+            }
+            return;
+        };
+        let device_name = devices
+            .first()
+            .map(|(_, name, _, _)| name.clone())
+            .unwrap_or_else(|| "No device".to_string());
+        let effect = proxy
+            .call::<_, _, String>("CurrentEffect", &())
+            .await
+            .unwrap_or_else(|_| "off".into());
+        let pct = proxy
+            .call::<_, _, u8>("CurrentBrightnessPercent", &())
+            .await
+            .unwrap_or(100);
+        let level = crate::engine::percent_to_level(pct);
+        let profiles = proxy
+            .call::<_, _, Vec<(String, String, u8)>>("ListProfiles", &())
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, _, _)| name)
+            .collect::<Vec<_>>();
+
+        if let Ok(mut c) = cache.lock() {
+            c.device_name = device_name;
+            c.current_effect = effect;
+            c.brightness_level = level;
+            c.profile_names = profiles.clone();
+            c.connected = true;
+        }
+        if let Ok(mut cached) = self.profile_names.lock() {
+            *cached = profiles;
+        }
     }
 
     fn profile_name_at(&self, id: i32) -> Option<String> {
@@ -111,6 +257,7 @@ impl TrayState {
     }
 
     fn item_props(&self, id: i32) -> HashMap<String, OwnedValue> {
+        let enabled = self.controls_enabled();
         let mut p = HashMap::new();
         match id {
             MENU_ROOT => {
@@ -127,7 +274,7 @@ impl TrayState {
             MENU_PROFILES => {
                 insert_str(&mut p, "label", "Profiles");
                 insert_str(&mut p, "children-display", "submenu");
-                insert_bool(&mut p, "enabled", self.engine.is_some());
+                insert_bool(&mut p, "enabled", enabled);
             }
             MENU_PROFILES_EMPTY => {
                 insert_str(&mut p, "label", "No saved profiles");
@@ -136,7 +283,7 @@ impl TrayState {
             MENU_BRIGHTNESS => {
                 insert_str(&mut p, "label", "Brightness");
                 insert_str(&mut p, "children-display", "submenu");
-                insert_bool(&mut p, "enabled", self.engine.is_some());
+                insert_bool(&mut p, "enabled", enabled);
             }
             MENU_BRIGHTNESS_BASE..=24 => {
                 let level = (id - MENU_BRIGHTNESS_BASE) as u8;
@@ -144,21 +291,26 @@ impl TrayState {
                 insert_str(&mut p, "label", BRIGHT_LABELS[usize::from(level)]);
                 insert_str(&mut p, "toggle-type", "radio");
                 insert_i32(&mut p, "toggle-state", if active { 1 } else { 0 });
-                insert_bool(&mut p, "enabled", self.engine.is_some());
+                insert_bool(&mut p, "enabled", enabled);
             }
             MENU_HARDWARE => {
                 insert_str(&mut p, "label", "Hardware Mode (Off)");
-                insert_bool(&mut p, "enabled", self.engine.is_some());
+                insert_bool(&mut p, "enabled", enabled);
             }
             MENU_QUIT => {
-                insert_str(&mut p, "label", "Quit Daemon");
+                let label = if self.is_remote() {
+                    "Quit Tray"
+                } else {
+                    "Quit Daemon"
+                };
+                insert_str(&mut p, "label", label);
                 insert_str(&mut p, "icon-name", "application-exit");
                 insert_bool(&mut p, "enabled", true);
             }
             other if other >= MENU_PROFILE_BASE => {
                 if let Some(name) = self.profile_name_at(other) {
                     insert_str(&mut p, "label", &name);
-                    insert_bool(&mut p, "enabled", self.engine.is_some());
+                    insert_bool(&mut p, "enabled", enabled);
                 }
             }
             _ => {}
@@ -221,48 +373,88 @@ impl TrayState {
     fn handle_click(&self, id: i32) {
         match id {
             MENU_OPEN => launch_gui(),
+            MENU_QUIT => self.shutdown.notify_one(),
             MENU_BRIGHTNESS_BASE..=24 => {
                 let level = (id - MENU_BRIGHTNESS_BASE) as u8;
-                if let Some(engine) = &self.engine {
-                    if let Err(e) = engine.brightness(level) {
-                        eprintln!("tray: set brightness {level} failed: {e}");
+                match &self.backend {
+                    TrayBackend::Local { engine, .. } => {
+                        if let Some(engine) = engine {
+                            if let Err(e) = engine.brightness(level) {
+                                eprintln!("tray: set brightness {level} failed: {e}");
+                            }
+                        }
+                    }
+                    TrayBackend::Remote { conn, rt, .. } => {
+                        let conn = conn.clone();
+                        let state = self.clone();
+                        rt.spawn(async move {
+                            if let Ok(p) = daemon_proxy(&conn).await {
+                                let _ = p.call::<_, _, ()>("SetBrightness", &(level,)).await;
+                            }
+                            state.sync_remote().await;
+                        });
                     }
                 }
             }
-            MENU_HARDWARE => {
-                if let Some(engine) = &self.engine {
-                    if let Err(e) = engine.set(EffectSpec::Off) {
-                        eprintln!("tray: switch to hardware mode failed: {e}");
+            MENU_HARDWARE => match &self.backend {
+                TrayBackend::Local { engine, .. } => {
+                    if let Some(engine) = engine {
+                        if let Err(e) = engine.set(EffectSpec::Off) {
+                            eprintln!("tray: switch to hardware mode failed: {e}");
+                        }
                     }
                 }
-            }
-            MENU_QUIT => {
-                self.shutdown.notify_one();
-            }
+                TrayBackend::Remote { conn, rt, .. } => {
+                    let conn = conn.clone();
+                    let state = self.clone();
+                    rt.spawn(async move {
+                        if let Ok(p) = daemon_proxy(&conn).await {
+                            let _ = p.call::<_, _, String>("SetEffect", &("off",)).await;
+                        }
+                        state.sync_remote().await;
+                    });
+                }
+            },
             other if other >= MENU_PROFILE_BASE => {
                 let Some(name) = self.profile_name_at(other) else {
                     return;
                 };
-                let Some(engine) = &self.engine else {
-                    return;
-                };
-                match self.profiles.get(&name) {
-                    Ok(profile) => {
-                        if let Some(spec) = EffectSpec::parse(&profile.effect) {
-                            if let Err(e) = engine.brightness(profile.brightness) {
-                                eprintln!("tray: profile '{name}' brightness failed: {e}");
+                match &self.backend {
+                    TrayBackend::Local {
+                        engine, profiles, ..
+                    } => {
+                        let Some(engine) = engine else {
+                            return;
+                        };
+                        match profiles.get(&name) {
+                            Ok(profile) => {
+                                if let Some(spec) = EffectSpec::parse(&profile.effect) {
+                                    if let Err(e) = engine.brightness(profile.brightness) {
+                                        eprintln!("tray: profile '{name}' brightness failed: {e}");
+                                    }
+                                    if let Err(e) = engine.set(spec) {
+                                        eprintln!("tray: profile '{name}' effect failed: {e}");
+                                    }
+                                } else {
+                                    eprintln!(
+                                        "tray: profile '{name}' has unsupported effect '{}'",
+                                        profile.effect
+                                    );
+                                }
                             }
-                            if let Err(e) = engine.set(spec) {
-                                eprintln!("tray: profile '{name}' effect failed: {e}");
-                            }
-                        } else {
-                            eprintln!(
-                                "tray: profile '{name}' has unsupported effect '{}'",
-                                profile.effect
-                            );
+                            Err(e) => eprintln!("tray: cannot load profile '{name}': {e}"),
                         }
                     }
-                    Err(e) => eprintln!("tray: cannot load profile '{name}': {e}"),
+                    TrayBackend::Remote { conn, rt, .. } => {
+                        let conn = conn.clone();
+                        let state = self.clone();
+                        rt.spawn(async move {
+                            if let Ok(p) = daemon_proxy(&conn).await {
+                                let _ = p.call::<_, _, String>("ApplyProfile", &(&name,)).await;
+                            }
+                            state.sync_remote().await;
+                        });
+                    }
                 }
             }
             _ => {}
@@ -471,14 +663,31 @@ impl StatusNotifierItem {
     }
 
     async fn secondary_activate(&self, _x: i32, _y: i32) {
-        if let Some(engine) = &self.state.engine {
-            let current = engine.current();
-            if !current.is_empty() && current != "off" {
-                let _ = engine.set(EffectSpec::Off);
-                return;
+        match &self.state.backend {
+            TrayBackend::Local { engine, .. } => {
+                if let Some(engine) = engine {
+                    let current = engine.current();
+                    if !current.is_empty() && current != "off" {
+                        let _ = engine.set(EffectSpec::Off);
+                        return;
+                    }
+                }
+                launch_gui();
+            }
+            TrayBackend::Remote { conn, cache, .. } => {
+                let is_on = cache
+                    .lock()
+                    .is_ok_and(|c| !c.current_effect.is_empty() && c.current_effect != "off");
+                if is_on {
+                    if let Ok(p) = daemon_proxy(conn).await {
+                        let _ = p.call::<_, _, String>("SetEffect", &("off",)).await;
+                    }
+                    self.state.sync_remote().await;
+                    return;
+                }
+                launch_gui();
             }
         }
-        launch_gui();
     }
 
     async fn context_menu(&self, _x: i32, _y: i32) {
@@ -486,10 +695,7 @@ impl StatusNotifierItem {
     }
 
     async fn scroll(&self, delta: i32, _orientation: String) {
-        let Some(engine) = &self.state.engine else {
-            return;
-        };
-        let current = engine.current_brightness();
+        let current = self.state.current_brightness();
         let next = if delta > 0 {
             current.saturating_add(1).min(3)
         } else if delta < 0 {
@@ -497,8 +703,21 @@ impl StatusNotifierItem {
         } else {
             current
         };
-        if next != current {
-            let _ = engine.brightness(next);
+        if next == current {
+            return;
+        }
+        match &self.state.backend {
+            TrayBackend::Local { engine, .. } => {
+                if let Some(engine) = engine {
+                    let _ = engine.brightness(next);
+                }
+            }
+            TrayBackend::Remote { conn, .. } => {
+                if let Ok(p) = daemon_proxy(conn).await {
+                    let _ = p.call::<_, _, ()>("SetBrightness", &(next,)).await;
+                }
+                self.state.sync_remote().await;
+            }
         }
     }
 
@@ -589,13 +808,21 @@ impl DbusMenu {
     }
 
     async fn about_to_show(&self, _id: i32) -> bool {
-        self.state.refresh_profiles();
+        if self.state.is_remote() {
+            self.state.sync_remote().await;
+        } else {
+            self.state.refresh_profiles();
+        }
         self.state.revision.fetch_add(1, Ordering::Relaxed);
         true
     }
 
     async fn about_to_show_group(&self, ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
-        self.state.refresh_profiles();
+        if self.state.is_remote() {
+            self.state.sync_remote().await;
+        } else {
+            self.state.refresh_profiles();
+        }
         self.state.revision.fetch_add(1, Ordering::Relaxed);
         (ids, Vec::new())
     }
@@ -608,13 +835,82 @@ impl DbusMenu {
     ) -> zbus::Result<()>;
 }
 
-async fn notify_watcher(conn: &zbus::Connection) -> zbus::Result<()> {
+async fn daemon_proxy(conn: &zbus::Connection) -> zbus::Result<zbus::Proxy<'static>> {
+    zbus::Proxy::new(
+        conn,
+        BUS_NAME,
+        "/org/ckb/Rust/Daemon",
+        "org.ckb.Rust.Daemon1",
+    )
+    .await
+}
+
+async fn connect_daemon_bus() -> Result<zbus::Connection, Box<dyn std::error::Error>> {
+    if let Ok(sys) = zbus::Connection::system().await {
+        if let Ok(dbus) = DBusProxy::new(&sys).await {
+            if let Ok(bus_name) = zbus::names::BusName::try_from(BUS_NAME) {
+                if dbus.name_has_owner(bus_name).await.unwrap_or(false) {
+                    return Ok(sys);
+                }
+            }
+        }
+    }
+    Ok(zbus::Connection::session().await?)
+}
+
+fn push_volume_if_available(conn: &zbus::Connection, rt: &tokio::runtime::Handle) {
+    let conn = conn.clone();
+    let rt = rt.clone();
+    std::thread::spawn(move || {
+        let out = Command::new("wpctl")
+            .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok();
+        let Some(out) = out.filter(|o| o.status.success()) else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let Some((pct, muted)) = crate::input::parse_wpctl_volume(&text) else {
+            return;
+        };
+        rt.spawn(async move {
+            if let Ok(p) = daemon_proxy(&conn).await {
+                let _ = p.call::<_, _, ()>("ReportVolume", &(pct, muted)).await;
+            }
+        });
+    });
+}
+
+async fn watch_watcher(conn: zbus::Connection, service_name: String) {
+    let Ok(dbus) = DBusProxy::new(&conn).await else {
+        return;
+    };
+    let Ok(mut stream) = dbus.receive_name_owner_changed().await else {
+        return;
+    };
+    while let Some(signal) = crate::config::next_stream_item(&mut stream).await {
+        let Ok(args) = signal.args() else {
+            continue;
+        };
+        if args.name.as_str() == WATCHER_NAME && args.new_owner.is_some() {
+            if let Err(e) = notify_watcher_for(&conn, &service_name).await {
+                eprintln!("tray: re-register failed: {e}");
+            } else {
+                println!("tray: re-registered with {WATCHER_NAME}");
+            }
+        }
+    }
+}
+
+async fn notify_watcher_for(conn: &zbus::Connection, service_name: &str) -> zbus::Result<()> {
     conn.call_method(
         Some(WATCHER_NAME),
         WATCHER_PATH,
         Some(WATCHER_NAME),
         "RegisterStatusNotifierItem",
-        &(BUS_NAME,),
+        &(service_name,),
     )
     .await?;
     Ok(())
@@ -638,33 +934,93 @@ pub async fn register(
         .at(MENU_PATH, DbusMenu { state })
         .await?;
 
-    match notify_watcher(conn).await {
+    match notify_watcher_for(conn, BUS_NAME).await {
         Ok(()) => println!("tray: registered {BUS_NAME} with {WATCHER_NAME}"),
         Err(e) => eprintln!("tray: {WATCHER_NAME} unavailable ({e}); will register when it appears"),
     }
 
-    let conn_bg = conn.clone();
+    tokio::spawn(watch_watcher(conn.clone(), BUS_NAME.to_string()));
+    Ok(())
+}
+
+/// Run the lightweight user-session tray companion connected to the system
+/// (or fallback session) `org.ckb.Rust.Daemon` service.
+pub async fn run_tray_only() -> Result<(), Box<dyn std::error::Error>> {
+    const TRAY_BUS_NAME: &str = "org.ckb.Rust.Tray";
+    let session = zbus::Connection::session().await?;
+    let reply = session
+        .request_name_with_flags(
+            TRAY_BUS_NAME,
+            zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+        )
+        .await?;
+    if reply != zbus::fdo::RequestNameReply::PrimaryOwner {
+        return Err(format!("another ckb-rust tray is already running ({reply:?})").into());
+    }
+
+    let daemon_conn = connect_daemon_bus().await?;
+    let cache = Arc::new(Mutex::new(RemoteCache::default()));
+    let rt = tokio::runtime::Handle::current();
+    let shutdown = Arc::new(Notify::new());
+    let state = TrayState::new_remote(daemon_conn.clone(), cache, rt.clone(), shutdown.clone());
+    state.sync_remote().await;
+    push_volume_if_available(&daemon_conn, &rt);
+
+    session
+        .object_server()
+        .at(SNI_PATH, StatusNotifierItem { state: state.clone() })
+        .await?;
+    session
+        .object_server()
+        .at(MENU_PATH, DbusMenu { state: state.clone() })
+        .await?;
+
+    match notify_watcher_for(&session, TRAY_BUS_NAME).await {
+        Ok(()) => println!("tray: registered {TRAY_BUS_NAME} with {WATCHER_NAME}"),
+        Err(e) => eprintln!("tray: {WATCHER_NAME} unavailable ({e}); will register when it appears"),
+    }
+    tokio::spawn(watch_watcher(session.clone(), TRAY_BUS_NAME.to_string()));
+
+    // Watch `StateChanged` to refresh cache + sync PipeWire volume/mute state.
+    let state_ev = state.clone();
+    let conn_ev = daemon_conn.clone();
+    let rt_ev = rt.clone();
     tokio::spawn(async move {
-        let Ok(dbus) = DBusProxy::new(&conn_bg).await else {
-            return;
-        };
-        let Ok(mut stream) = dbus.receive_name_owner_changed().await else {
-            return;
-        };
-        while let Some(signal) = crate::config::next_stream_item(&mut stream).await {
-            let Ok(args) = signal.args() else {
-                continue;
-            };
-            if args.name.as_str() == WATCHER_NAME && args.new_owner.is_some() {
-                if let Err(e) = notify_watcher(&conn_bg).await {
-                    eprintln!("tray: re-register failed: {e}");
-                } else {
-                    println!("tray: re-registered with {WATCHER_NAME}");
+        if let Ok(proxy) = daemon_proxy(&conn_ev).await {
+            if let Ok(mut stream) = proxy.receive_signal("StateChanged").await {
+                while crate::config::next_stream_item(&mut stream).await.is_some() {
+                    state_ev.sync_remote().await;
+                    push_volume_if_available(&conn_ev, &rt_ev);
                 }
             }
         }
     });
 
+    // Watch `RunUserCommand` so `Action::Command` bindings run as the user, never root.
+    let conn_cmd = daemon_conn.clone();
+    tokio::spawn(async move {
+        if let Ok(proxy) = daemon_proxy(&conn_cmd).await {
+            if let Ok(mut stream) = proxy.receive_signal("RunUserCommand").await {
+                while let Some(msg) = crate::config::next_stream_item(&mut stream).await {
+                    if let Ok(cmd) = msg.body().deserialize::<String>() {
+                        let _ = Command::new("sh")
+                            .args(["-c", &cmd])
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn();
+                    }
+                }
+            }
+        }
+    });
+
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        _ = sigterm.recv() => {},
+        _ = shutdown.notified() => {},
+    }
     Ok(())
 }
 

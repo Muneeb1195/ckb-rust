@@ -10,22 +10,22 @@ const invoke = tauriInvoke || (async (cmd) => {
 const $ = (id) => document.getElementById(id);
 
 const EFFECTS = [
-  { id: "off", label: "Off", desc: "Hardware lighting", kind: "off", swatch: "off", uses: [] },
-  { id: "solid", label: "Solid", desc: "Single color", kind: "static", swatch: "solid", uses: ["c1"] },
-  { id: "rainbow", label: "Rainbow", desc: "Flowing spectrum", kind: "rainbow", swatch: "rainbow", uses: [], speed: 0.2, min: 0.05, max: 1.5, step: 0.05 },
-  { id: "breathing", label: "Breathing", desc: "Soft fade", kind: "breathing", swatch: "breathing", uses: ["c1"], speed: 0.5, min: 0.1, max: 2, step: 0.05 },
-  { id: "wave", label: "Wave", desc: "Traveling wave", kind: "wave", swatch: "wave", uses: ["c1"], speed: 0.5, min: 0.1, max: 2, step: 0.05 },
-  { id: "gradient", label: "Gradient", desc: "Two-color blend", kind: "gradient", swatch: "gradient", uses: ["c1", "c2"] },
-  { id: "pulse", label: "Pulse", desc: "Sharp heartbeat", kind: "pulse", swatch: "pulse", uses: ["c1"], speed: 0.8, min: 0.2, max: 3, step: 0.05 },
-  { id: "comet", label: "Comet", desc: "Sweeping tail", kind: "comet", swatch: "comet", uses: ["c1"], speed: 0.5, min: 0.1, max: 2, step: 0.05 },
-  { id: "visor", label: "Visor", desc: "Color band sweep", kind: "visor", swatch: "visor", uses: ["c1", "c2"], speed: 0.4, min: 0.1, max: 2, step: 0.05 },
-  { id: "raindrops", label: "Raindrops", desc: "Random sparkles", kind: "raindrops", swatch: "raindrops", uses: ["c1"], speed: 0.8, min: 0.2, max: 3, step: 0.05 },
-  { id: "reactive", label: "Reactive", desc: "Flash on keypress", kind: "reactive", swatch: "reactive", uses: ["c1", "c2"], speed: 2, min: 0.5, max: 5, step: 0.25, speedLabel: "Fade speed" },
-  { id: "ripple", label: "Ripple", desc: "Expanding key ring", kind: "ripple", swatch: "reactive", uses: ["c1", "c2"], speed: 1.5, min: 0.4, max: 4, step: 0.1, speedLabel: "Wave speed" },
-  { id: "audio", label: "Audio", desc: "PipeWire visualizer", kind: "audio", swatch: "rainbow", uses: ["c1", "c2"] },
-  { id: "screen", label: "Screen", desc: "Desktop ambilight", kind: "screen", swatch: "gradient", uses: [] },
-  { id: "thermal", label: "Thermal", desc: "CPU temperature", kind: "thermal", swatch: "thermal", uses: [] },
-  { id: "load", label: "CPU Load", desc: "System activity", kind: "load", swatch: "load", uses: [] },
+  { id: "off", label: "Off", desc: "Hardware lighting", kind: "off", swatch: "off", category: "ambient", uses: [] },
+  { id: "solid", label: "Solid", desc: "Single color", kind: "static", swatch: "solid", category: "ambient", uses: ["c1"] },
+  { id: "rainbow", label: "Rainbow", desc: "Flowing spectrum", kind: "rainbow", swatch: "rainbow", category: "dynamic", uses: [], speed: 0.2, min: 0.05, max: 1.5, step: 0.05 },
+  { id: "breathing", label: "Breathing", desc: "Soft fade", kind: "breathing", swatch: "breathing", category: "dynamic", uses: ["c1"], speed: 0.5, min: 0.1, max: 2, step: 0.05 },
+  { id: "wave", label: "Wave", desc: "Traveling wave", kind: "wave", swatch: "wave", category: "dynamic", uses: ["c1"], speed: 0.5, min: 0.1, max: 2, step: 0.05 },
+  { id: "gradient", label: "Gradient", desc: "Two-color blend", kind: "gradient", swatch: "gradient", category: "ambient", uses: ["c1", "c2"] },
+  { id: "pulse", label: "Pulse", desc: "Sharp heartbeat", kind: "pulse", swatch: "pulse", category: "dynamic", uses: ["c1"], speed: 0.8, min: 0.2, max: 3, step: 0.05 },
+  { id: "comet", label: "Comet", desc: "Sweeping tail", kind: "comet", swatch: "comet", category: "dynamic", uses: ["c1"], speed: 0.5, min: 0.1, max: 2, step: 0.05 },
+  { id: "visor", label: "Visor", desc: "Color band sweep", kind: "visor", swatch: "visor", category: "dynamic", uses: ["c1", "c2"], speed: 0.4, min: 0.1, max: 2, step: 0.05 },
+  { id: "raindrops", label: "Raindrops", desc: "Random sparkles", kind: "raindrops", swatch: "raindrops", category: "dynamic", uses: ["c1"], speed: 0.8, min: 0.2, max: 3, step: 0.05 },
+  { id: "reactive", label: "Reactive", desc: "Flash on keypress", kind: "reactive", swatch: "reactive", category: "reactive", uses: ["c1", "c2"], speed: 2, min: 0.5, max: 5, step: 0.25, speedLabel: "Fade speed" },
+  { id: "ripple", label: "Ripple", desc: "Expanding key ring", kind: "ripple", swatch: "reactive", category: "reactive", uses: ["c1", "c2"], speed: 1.5, min: 0.4, max: 4, step: 0.1, speedLabel: "Wave speed" },
+  { id: "audio", label: "Audio", desc: "PipeWire visualizer", kind: "audio", swatch: "rainbow", category: "sensors", uses: ["c1", "c2"] },
+  { id: "screen", label: "Screen", desc: "Desktop ambilight", kind: "screen", swatch: "gradient", category: "sensors", uses: [] },
+  { id: "thermal", label: "Thermal", desc: "CPU temperature", kind: "thermal", swatch: "thermal", category: "sensors", uses: [] },
+  { id: "load", label: "CPU Load", desc: "System activity", kind: "load", swatch: "load", category: "sensors", uses: [] },
 ];
 const EFFECT_MAP = Object.fromEntries(EFFECTS.map((fx) => [fx.id, fx]));
 const LAYER_EFFECTS = EFFECTS.filter((fx) => fx.id !== "off");
@@ -66,6 +66,7 @@ const KEY_CODE_MAP = {
 
 const state = {
   effectId: "off",
+  effectCategory: "all",
   lightingMode: "effects", // "effects" | "perkey"
   color1: "#4f8cff",
   color2: "#ff4d8d",
@@ -489,9 +490,34 @@ function paintKeyboard() {
 
 /* ───────────────────────────── Lighting UI ───────────────────────────── */
 
+function humanEffectSummary(spec) {
+  if (!spec || spec === "off") return "Hardware mode";
+  if (spec.startsWith("perkey:")) {
+    const count = spec.slice(7).split(";").filter(Boolean).length;
+    return `Per-Key (${count} keys)`;
+  }
+  if (spec.includes(",")) {
+    const parts = spec.split(",").filter(Boolean).length;
+    return `Composite (${parts} layers)`;
+  }
+  const head = spec.split(":")[0];
+  const fx = EFFECT_MAP[head];
+  return fx ? `${fx.label}${spec.includes(":") ? " · " + spec.split(":").slice(1).join(":") : ""}` : spec;
+}
+
+function setWinLockUI(locked) {
+  const cb = $("winlock-checkbox");
+  const lbl = $("winlock-label");
+  if (cb) cb.checked = Boolean(locked);
+  if (lbl) lbl.textContent = locked ? "Locked" : "Unlocked";
+}
+
 function renderGallery() {
   const grid = $("fx-grid");
-  grid.innerHTML = EFFECTS.map(
+  const list = state.effectCategory === "all"
+    ? EFFECTS
+    : EFFECTS.filter((fx) => fx.category === state.effectCategory);
+  grid.innerHTML = list.map(
     (fx) => `
       <button class="fx-card" data-effect="${fx.id}" type="button">
         <span class="fx-swatch swatch-${fx.swatch}"></span>
@@ -501,6 +527,7 @@ function renderGallery() {
         </span>
       </button>`
   ).join("");
+  updateGallery();
 }
 
 function updateGallery() {
@@ -554,11 +581,17 @@ function updateCurrentUI() {
   const badge = $("mode-badge");
   badge.textContent = off ? "Hardware mode" : "Software mode";
   badge.className = "mode-badge " + (off ? "hardware" : "software");
+  const hwBtn = $("hw-mode-btn");
+  if (hwBtn) hwBtn.classList.toggle("hidden", off);
+  const rightBar = $("lighting-hover-right");
+  if (rightBar) rightBar.textContent = `${state.brightnessPct ?? 100}% brightness`;
   const devMode = $("dev-mode");
   devMode.textContent = off ? "Hardware mode" : "Software mode";
   devMode.className = "mode-badge " + (off ? "hardware" : "software");
   $("stat-mode").textContent = off ? "Hardware" : "Software";
   $("stat-effect").textContent = state.composite ? "Custom mix" : label;
+  const saveEl = $("save-effect");
+  if (saveEl) saveEl.textContent = humanEffectSummary(state.current || "off");
 }
 
 function updateBrightnessUI() {
@@ -1172,7 +1205,7 @@ function renderProfiles() {
           <div class="profile-swatch" style="background: ${swatchFor(p.effect)}"></div>
           <div class="profile-body">
             <h3 class="profile-name">${escapeHtml(p.name)}</h3>
-            <span class="profile-effect" title="${escapeHtml(p.effect)}">${escapeHtml(p.effect)}</span>
+            <span class="profile-effect" title="${escapeHtml(p.effect)}">${escapeHtml(humanEffectSummary(p.effect))}</span>
           </div>
           <div class="profile-foot">
             <div class="brightness-dots" title="Brightness">${dots}<span>${BRIGHT_NAMES[level]}</span></div>
@@ -1335,9 +1368,7 @@ async function refreshDetails(opts = {}) {
     } catch { /* wired devices ignore battery */ }
     try {
       const locked = Boolean(await invoke("get_win_lock"));
-      document.querySelectorAll("#winlock-toggle .seg-btn").forEach((btn) => {
-        btn.classList.toggle("active", (btn.dataset.locked === "true") === locked);
-      });
+      setWinLockUI(locked);
     } catch { /* ignore when offline */ }
   } catch (err) {
     state.details = null;
@@ -1370,9 +1401,7 @@ async function setPollRate(hz) {
     } catch { /* wired devices ignore battery */ }
     try {
       const locked = Boolean(await invoke("get_win_lock"));
-      document.querySelectorAll("#winlock-toggle .seg-btn").forEach((btn) => {
-        btn.classList.toggle("active", (btn.dataset.locked === "true") === locked);
-      });
+      setWinLockUI(locked);
     } catch { /* ignore when offline */ }
     setStatus("Connected", "ok");
     toast(`Polling rate set to ${hz} Hz`, "ok");
@@ -1874,20 +1903,131 @@ function bindEvents() {
     const btn = ev.target.closest(".seg-btn");
     if (btn) setPollRate(Number(btn.dataset.hz));
   });
-  $("winlock-toggle").addEventListener("click", async (ev) => {
-    const btn = ev.target.closest(".seg-btn");
-    if (!btn) return;
-    const locked = btn.dataset.locked === "true";
-    try {
-      await invoke("set_win_lock", { locked });
-      document.querySelectorAll("#winlock-toggle .seg-btn").forEach((b) => {
-        b.classList.toggle("active", (b.dataset.locked === "true") === locked);
+  const winlockCb = $("winlock-checkbox");
+  if (winlockCb) {
+    winlockCb.addEventListener("change", async () => {
+      const locked = winlockCb.checked;
+      try {
+        await invoke("set_win_lock", { locked });
+        setWinLockUI(locked);
+        toast(locked ? "Win-Lock enabled" : "Win-Lock disabled", "ok");
+      } catch (err) {
+        setWinLockUI(!locked);
+        toast(String(err), "err");
+      }
+    });
+  }
+
+  /* Quick topbar Hardware Mode button */
+  const hwBtn = $("hw-mode-btn");
+  if (hwBtn) {
+    hwBtn.addEventListener("click", () => selectEffect("off"));
+  }
+
+  /* Effect category filter bar */
+  const catBar = $("fx-category-bar");
+  if (catBar) {
+    catBar.addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".seg-btn");
+      if (!btn) return;
+      state.effectCategory = btn.dataset.cat || "all";
+      catBar.querySelectorAll(".seg-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
       });
-      toast(locked ? "Win-Lock enabled" : "Win-Lock disabled", "ok");
-    } catch (err) {
-      toast(String(err), "err");
-    }
-  });
+      renderGallery();
+    });
+  }
+
+  /* Brightness quick presets */
+  const bp = $("bright-presets");
+  if (bp) {
+    bp.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-pct]");
+      if (!btn) return;
+      const pct = Number(btn.dataset.pct);
+      state.brightnessPct = pct;
+      const sl = $("brightness-slider");
+      if (sl) {
+        sl.value = pct;
+        updateRangeFill(sl);
+      }
+      updateBrightnessUI();
+      clearTimeout(brightTimer);
+      invoke("set_brightness_percent", { pct }).catch((err) => toast(String(err), "err"));
+    });
+  }
+
+  /* Swap Primary & Secondary colors */
+  const swapBtn = $("swap-colors-btn");
+  if (swapBtn) {
+    swapBtn.addEventListener("click", () => {
+      [state.color1, state.color2] = [state.color2, state.color1];
+      renderTune();
+      paintKeyboard();
+      scheduleApply();
+    });
+  }
+
+  /* Tune quick swatches */
+  const tuneSw = $("tune-swatches");
+  if (tuneSw) {
+    tuneSw.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-color]");
+      if (!btn) return;
+      state.color1 = btn.dataset.color.toLowerCase();
+      $("color1").value = state.color1;
+      $("color1-hex").value = state.color1;
+      paintKeyboard();
+      scheduleApply();
+    });
+  }
+
+  /* Wootility-style Quick Action tiles (Keys tab) */
+  const qaGrid = $("quick-actions-grid");
+  if (qaGrid) {
+    qaGrid.addEventListener("click", (ev) => {
+      const tile = ev.target.closest("[data-sys]");
+      if (!tile) return;
+      const sys = tile.dataset.sys;
+      $("bind-action-type").value = "system";
+      $("bind-action-type").dispatchEvent(new Event("change"));
+      $("bind-system-select").value = sys;
+      qaGrid.querySelectorAll(".qa-tile").forEach((t) => t.classList.toggle("active", t === tile));
+      saveCurrentBinding();
+    });
+  }
+
+  /* Delegated live hover readouts under Lighting & Keys keyboards */
+  const lKb = $("keyboard");
+  const lBar = $("lighting-hover-bar");
+  if (lKb && lBar) {
+    lKb.addEventListener("mouseover", (ev) => {
+      const key = ev.target.closest(".key");
+      if (!key) return;
+      const id = key.dataset.keyId || "";
+      const zone = key.dataset.zone || "";
+      const hex = state.perKeyColors.get(id) || "";
+      lBar.firstElementChild.innerHTML = `<strong>${escapeHtml(id.toUpperCase())}</strong> &nbsp;·&nbsp; ${escapeHtml(zone)}${hex ? ` &nbsp;·&nbsp; ${escapeHtml(hex)}` : ""}`;
+    });
+    lKb.addEventListener("mouseleave", () => {
+      lBar.firstElementChild.textContent = "Hover a key to inspect · Drag to box-select";
+    });
+  }
+  const kKb = $("keys-keyboard");
+  const kBar = $("keys-hover-bar");
+  if (kKb && kBar) {
+    kKb.addEventListener("mouseover", (ev) => {
+      const key = ev.target.closest(".key");
+      if (!key || key.classList.contains("non-bindable")) return;
+      const id = key.dataset.keyId || "";
+      const bound = state.bindings[id];
+      const summary = bound ? bound.type.replace("_", " ") : "default";
+      kBar.firstElementChild.innerHTML = `<strong>${escapeHtml(id.toUpperCase())}</strong> &nbsp;·&nbsp; ${escapeHtml(summary)}`;
+    });
+    kKb.addEventListener("mouseleave", () => {
+      kBar.firstElementChild.textContent = "Hover or click any key · Green dot marks custom bindings";
+    });
+  }
   $("device-list").addEventListener("click", async (ev) => {
     const row = ev.target.closest("[data-device-id]");
     const id = row?.dataset?.deviceId;
@@ -1960,6 +2100,13 @@ function bindEvents() {
   });
 
   window.addEventListener("focus", refreshCurrentOnly);
+  const syncAnimPause = () => {
+    const onLighting = $("section-lighting")?.classList.contains("active");
+    document.body.classList.toggle("anim-paused", document.visibilityState === "hidden" || !onLighting);
+  };
+  document.addEventListener("visibilitychange", syncAnimPause);
+  document.querySelectorAll(".nav").forEach((n) => n.addEventListener("click", () => setTimeout(syncAnimPause, 0)));
+  syncAnimPause();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -1985,9 +2132,7 @@ window.addEventListener("DOMContentLoaded", () => {
         renderWheelProfiles();
       }
       if (typeof p.winLock === "boolean") {
-        document.querySelectorAll("#winlock-toggle .seg-btn").forEach((btn) => {
-          btn.classList.toggle("active", (btn.dataset.locked === "true") === p.winLock);
-        });
+        setWinLockUI(p.winLock);
       }
       renderLighting();
     });

@@ -91,6 +91,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(10);
         return ckb_rust_daemon::lighting::run_real(std::time::Duration::from_secs(secs));
     }
+    if args.iter().any(|a| a == "--tray-only") {
+        return ckb_rust_daemon::tray::run_tray_only().await;
+    }
+
+    let system_mode = args.iter().any(|a| a == "--system");
+    let config_dir_arg = args.iter().enumerate().find_map(|(i, a)| {
+        if let Some(val) = a.strip_prefix("--config-dir=") {
+            Some(val.to_string())
+        } else if a == "--config-dir" {
+            args.get(i + 1).cloned()
+        } else {
+            None
+        }
+    });
+    if let Some(dir) = config_dir_arg {
+        ckb_rust_daemon::config::set_config_dir(std::path::PathBuf::from(dir));
+    } else if system_mode {
+        ckb_rust_daemon::config::set_config_dir(std::path::PathBuf::from("/var/lib/ckb-rust"));
+    }
 
     let attached = enumerate();
     if attached.is_empty() {
@@ -106,7 +125,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Claim the D-Bus name first: a second daemon must fail here instead of
     // silently losing the device race later. No REPLACE_EXISTING: never steal
     // the name from a running instance.
-    let conn = zbus::Connection::session().await?;
+    let conn = if system_mode {
+        zbus::Connection::system().await?
+    } else {
+        zbus::Connection::session().await?
+    };
     let reply = conn
         .request_name_with_flags(
             "org.ckb.Rust.Daemon",
@@ -128,6 +151,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(std::sync::Mutex::new(None));
     let shutdown_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (state_tx, mut state_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
     if args.iter().any(|a| a == "--engine") {
         let mut bragi_entries: Vec<&'static DeviceEntry> = attached
@@ -169,6 +193,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 input_router.set_state_notifier(Arc::new(move || {
                     let _ = tx_notify.send(());
                 }));
+                if system_mode {
+                    let tx_cmd = cmd_tx.clone();
+                    input_router.set_command_handler(Arc::new(move |cmd| {
+                        let _ = tx_cmd.send(cmd.to_string());
+                    }));
+                }
                 if !args.iter().any(|a| a == "--no-grab") {
                     if let Some(g) = input_router.start_evdev_grab() {
                         *grab_guard.lock().unwrap() = Some(g);
@@ -254,8 +284,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Forward user-bound shell commands from root system daemon to the user tray helper.
+    if system_mode {
+        let conn_cmd = conn.clone();
+        tokio::spawn(async move {
+            let Ok(iface_ref) = conn_cmd
+                .object_server()
+                .interface::<_, Manager>("/org/ckb/Rust/Daemon")
+                .await
+            else {
+                return;
+            };
+            while let Some(cmd) = cmd_rx.recv().await {
+                let _ = Manager::run_user_command(iface_ref.signal_emitter(), &cmd).await;
+            }
+        });
+    }
+
     let shutdown = Arc::new(tokio::sync::Notify::new());
-    if !args.iter().any(|a| a == "--no-tray") {
+    if !system_mode && !args.iter().any(|a| a == "--no-tray") {
         let device_name = attached
             .first()
             .map(|e| e.name.clone())

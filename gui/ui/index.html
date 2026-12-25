@@ -78,6 +78,7 @@
             <p id="page-subtitle">Design how your keyboard glows.</p>
           </div>
           <div class="topbar-actions">
+            <button class="btn ghost sm topbar-hw-btn hidden" id="hw-mode-btn" type="button">Hardware Mode</button>
             <span class="mode-badge hardware" id="mode-badge">Hardware mode</span>
             <button class="icon-btn" id="refresh-btn" title="Refresh" aria-label="Refresh">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -112,6 +113,10 @@
                   <div class="kb-sheen"></div>
                   <div class="marquee hidden" id="marquee"></div>
                 </div>
+              </div>
+              <div class="kb-hover-bar" id="lighting-hover-bar">
+                <span>Hover a key to inspect · Drag to box-select</span>
+                <span id="lighting-hover-right">100% brightness</span>
               </div>
 
               <!-- Per-Key paint & selection toolbar (visible in Per-Key mode) -->
@@ -163,7 +168,13 @@
                   <h2>Effects</h2>
                   <p class="hint">Choose a look for your keyboard</p>
                 </div>
-                <span class="count-pill">16 looks</span>
+                <div class="fx-filter" id="fx-category-bar" role="tablist" aria-label="Filter effects">
+                  <button class="seg-btn active" data-cat="all" type="button">All</button>
+                  <button class="seg-btn" data-cat="ambient" type="button">Ambient</button>
+                  <button class="seg-btn" data-cat="dynamic" type="button">Dynamic</button>
+                  <button class="seg-btn" data-cat="reactive" type="button">Reactive</button>
+                  <button class="seg-btn" data-cat="sensors" type="button">Sensors</button>
+                </div>
               </div>
               <div class="fx-grid" id="fx-grid"></div>
             </div>
@@ -192,6 +203,18 @@
                       <input type="text" id="color2-hex" class="hex-input" value="#ff4d8d" maxlength="7" spellcheck="false" />
                     </div>
                   </div>
+                  <div class="color-tools-row" id="row-color-tools">
+                    <div class="tune-swatches" id="tune-swatches">
+                      <button class="swatch-btn" data-color="#3b82f6" style="--sw:#3b82f6" title="Cobalt" type="button"></button>
+                      <button class="swatch-btn" data-color="#06b6d4" style="--sw:#06b6d4" title="Cyan" type="button"></button>
+                      <button class="swatch-btn" data-color="#10b981" style="--sw:#10b981" title="Emerald" type="button"></button>
+                      <button class="swatch-btn" data-color="#8b5cf6" style="--sw:#8b5cf6" title="Violet" type="button"></button>
+                      <button class="swatch-btn" data-color="#f43f5e" style="--sw:#f43f5e" title="Rose" type="button"></button>
+                      <button class="swatch-btn" data-color="#f97316" style="--sw:#f97316" title="Amber" type="button"></button>
+                      <button class="swatch-btn" data-color="#ffffff" style="--sw:#ffffff" title="White" type="button"></button>
+                    </div>
+                    <button class="swap-colors-btn" id="swap-colors-btn" type="button" title="Swap primary &amp; secondary colors">↔ Swap</button>
+                  </div>
                   <div class="control-row" id="row-speed">
                     <label for="speed" id="speed-label">Speed</label>
                     <div class="slider-field">
@@ -205,6 +228,13 @@
                       <input type="range" id="brightness-slider" min="0" max="100" step="1" value="100" />
                       <output id="brightness-value">100%</output>
                     </div>
+                  </div>
+                  <div class="bright-presets" id="bright-presets">
+                    <button class="chip" data-pct="0" type="button">0%</button>
+                    <button class="chip" data-pct="25" type="button">25%</button>
+                    <button class="chip" data-pct="50" type="button">50%</button>
+                    <button class="chip" data-pct="75" type="button">75%</button>
+                    <button class="chip" data-pct="100" type="button">100%</button>
                   </div>
                 </div>
               </div>
@@ -285,6 +315,21 @@
                 <div class="keyboard-wrap keys-kb-wrap" id="keys-keyboard-wrap">
                   <div class="keyboard keymap-canvas" id="keys-keyboard"></div>
                 </div>
+              </div>
+              <div class="kb-hover-bar" id="keys-hover-bar">
+                <span>Hover or click any key · Green dot marks custom bindings</span>
+                <span id="keys-hover-right"></span>
+              </div>
+
+              <div class="quick-actions-grid" id="quick-actions-grid" aria-label="Quick system actions">
+                <button class="qa-tile" data-sys="volume_up" type="button">Vol +</button>
+                <button class="qa-tile" data-sys="volume_down" type="button">Vol −</button>
+                <button class="qa-tile" data-sys="mute" type="button">Mute</button>
+                <button class="qa-tile" data-sys="play_pause" type="button">Play / Pause</button>
+                <button class="qa-tile" data-sys="next_track" type="button">Next Track</button>
+                <button class="qa-tile" data-sys="prev_track" type="button">Prev Track</button>
+                <button class="qa-tile" data-sys="lock_screen" type="button">Lock Screen</button>
+                <button class="qa-tile" data-sys="screenshot" type="button">Screenshot</button>
               </div>
 
               <div class="zone-chips bind-key-pills" id="bind-key-pills">
@@ -528,10 +573,11 @@
                   <h2>Win-Lock</h2>
                   <p class="hint">Disable Windows key state while gaming</p>
                 </div>
-                <div class="segmented compact" id="winlock-toggle">
-                  <button class="seg-btn active" data-locked="false" type="button">Unlocked</button>
-                  <button class="seg-btn" data-locked="true" type="button">Locked</button>
-                </div>
+                <label class="toggle-switch" id="winlock-toggle">
+                  <span class="toggle-label" id="winlock-label">Unlocked</span>
+                  <input type="checkbox" id="winlock-checkbox" />
+                  <span class="toggle-track"></span>
+                </label>
               </div>
             </div>
 

@@ -516,6 +516,9 @@ fn read_screen_brightness() -> Option<u8> {
     None
 }
 
+/// Callback invoked to run user-bound `Action::Command` strings in the user session.
+pub type CommandHandler = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Routes auxiliary Bragi HID packets to configured actions or built-in
 /// K100 defaults (`ctrlwheelb`, `profswitch`, `light`, `lock`, Control Wheel).
 pub struct InputRouter {
@@ -532,6 +535,7 @@ pub struct InputRouter {
     profiles: ProfileStore,
     profile_cursor: AtomicUsize,
     on_state_change: Mutex<Option<StateNotify>>,
+    command_handler: Mutex<Option<CommandHandler>>,
 }
 
 impl InputRouter {
@@ -556,6 +560,7 @@ impl InputRouter {
             profiles,
             profile_cursor: AtomicUsize::new(0),
             on_state_change: Mutex::new(None),
+            command_handler: Mutex::new(None),
         };
         router.sync_indicators();
         router.schedule_volume_refresh(0);
@@ -566,6 +571,44 @@ impl InputRouter {
         if let Ok(mut slot) = self.on_state_change.lock() {
             *slot = Some(cb);
         }
+    }
+
+    /// Install a handler for `Action::Command` so the root system daemon can
+    /// delegate shell commands to the logged-in user session instead of running
+    /// them as `root`.
+    pub fn set_command_handler(&self, cb: CommandHandler) {
+        if let Ok(mut slot) = self.command_handler.lock() {
+            *slot = Some(cb);
+        }
+    }
+
+    /// Update the cached system volume/mute state reported by the user-session
+    /// tray helper and immediately refresh the Control Wheel ring & Mute LED.
+    pub fn set_external_volume(&self, pct: u8, muted: bool) {
+        if let Ok(mut g) = self.wheel_level_cache.lock() {
+            *g = (Some(pct.min(100)), muted);
+        }
+        let profile = self
+            .config
+            .lock()
+            .map(|c| c.current_wheel_profile())
+            .unwrap_or_else(|_| default_wheel_profiles().remove(0));
+        let (wheel_level, wheel_muted) = match wheel_level_source(&profile) {
+            WheelLevelSource::None => (None, false),
+            WheelLevelSource::KeyboardBrightness => {
+                (Some(self.engine.current_brightness_percent()), false)
+            }
+            WheelLevelSource::ScreenBrightness => (read_screen_brightness(), false),
+            WheelLevelSource::SystemVolume => (Some(pct.min(100)), muted),
+        };
+        self.engine.set_indicators(Indicators {
+            win_lock: self.win_lock.load(Ordering::Relaxed),
+            audio_muted: muted,
+            wheel_color: profile.color,
+            show_wheel: true,
+            wheel_level,
+            wheel_muted,
+        });
     }
 
     fn notify_state(&self) {
@@ -1030,12 +1073,17 @@ impl InputRouter {
             }
             Action::Text { text } => self.with_emitter(|em| em.type_text(&text)),
             Action::Command { command } => {
-                let _ = Command::new("sh")
-                    .args(["-c", &command])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn();
+                let handler = self.command_handler.lock().ok().and_then(|g| g.clone());
+                if let Some(cb) = handler {
+                    cb(&command);
+                } else {
+                    let _ = Command::new("sh")
+                        .args(["-c", &command])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                }
             }
             Action::MouseButton { button } => self.with_emitter(|em| em.tap_mouse(button)),
             Action::MouseScroll { delta } => self.with_emitter(|em| em.scroll(delta)),
@@ -1236,5 +1284,29 @@ mod tests {
         assert_eq!(key_id_for_bit(124, Some(km)).as_deref(), Some("play"));
         assert_eq!(key_id_for_bit(125, Some(km)).as_deref(), Some("next"));
         assert_eq!(key_id_for_bit(126, Some(km)).as_deref(), Some("prev"));
+    }
+
+    #[test]
+    fn command_handler_delegates_and_external_volume_updates_cache() {
+        let engine = crate::engine::spawn(0x1b1c, 0x1bc5);
+        let store = temp_store("delegation");
+        let profiles = ProfileStore::new(store.path().with_file_name("profiles.json"));
+        let router = InputRouter::new(engine.clone(), None, store.clone(), profiles);
+
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_cb = seen.clone();
+        router.set_command_handler(Arc::new(move |cmd| {
+            seen_cb.lock().unwrap().push(cmd.to_string());
+        }));
+        router.dispatch_action(Action::Command {
+            command: "echo should_not_exec".into(),
+        });
+        assert_eq!(*seen.lock().unwrap(), vec!["echo should_not_exec".to_string()]);
+
+        router.set_external_volume(73, true);
+        assert_eq!(*router.wheel_level_cache.lock().unwrap(), (Some(73), true));
+
+        engine.shutdown();
+        let _ = fs::remove_dir_all(store.path().parent().unwrap());
     }
 }

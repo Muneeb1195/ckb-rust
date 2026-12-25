@@ -46,6 +46,21 @@ trait Daemon {
     async fn import_ckb_profile(&self, name: &str, contents: &str) -> zbus::Result<String>;
 }
 
+async fn connect_daemon_bus() -> Result<zbus::Connection, String> {
+    if let Ok(sys) = zbus::Connection::system().await {
+        if let Ok(dbus) = zbus::fdo::DBusProxy::new(&sys).await {
+            if let Ok(bus_name) = zbus::names::BusName::try_from("org.ckb.Rust.Daemon") {
+                if dbus.name_has_owner(bus_name).await.unwrap_or(false) {
+                    return Ok(sys);
+                }
+            }
+        }
+    }
+    zbus::Connection::session()
+        .await
+        .map_err(|e| format!("session bus: {e}"))
+}
+
 #[derive(Default)]
 struct BusState {
     conn: Mutex<Option<zbus::Connection>>,
@@ -57,9 +72,7 @@ impl BusState {
         if let Some(conn) = guard.as_ref() {
             return Ok(conn.clone());
         }
-        let conn = zbus::Connection::session()
-            .await
-            .map_err(|e| format!("session bus: {e}"))?;
+        let conn = connect_daemon_bus().await?;
         *guard = Some(conn.clone());
         Ok(conn)
     }
@@ -423,40 +436,46 @@ struct StatePayload {
 
 fn spawn_state_listener(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let Ok(conn) = zbus::Connection::session().await else {
-            return;
-        };
-        let Ok(proxy) = zbus::Proxy::new(
-            &conn,
-            "org.ckb.Rust.Daemon",
-            "/org/ckb/Rust/Daemon",
-            "org.ckb.Rust.Daemon1",
-        )
-        .await
-        else {
-            return;
-        };
-        let Ok(mut stream) = proxy.receive_signal("StateChanged").await else {
-            return;
-        };
-        while let Some(msg) = std::future::poll_fn(|cx| {
-            zbus::export::futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
-        })
-        .await
-        {
-            if let Ok((effect, brightness_pct, wheel_mode, win_lock)) =
-                msg.body().deserialize::<(String, u8, String, bool)>()
+        loop {
+            let Ok(conn) = connect_daemon_bus().await else {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                continue;
+            };
+            let Ok(proxy) = zbus::Proxy::new(
+                &conn,
+                "org.ckb.Rust.Daemon",
+                "/org/ckb/Rust/Daemon",
+                "org.ckb.Rust.Daemon1",
+            )
+            .await
+            else {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                continue;
+            };
+            let Ok(mut stream) = proxy.receive_signal("StateChanged").await else {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                continue;
+            };
+            while let Some(msg) = std::future::poll_fn(|cx| {
+                zbus::export::futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
+            })
+            .await
             {
-                let _ = app.emit(
-                    "daemon-state",
-                    StatePayload {
-                        effect,
-                        brightness_pct,
-                        wheel_mode,
-                        win_lock,
-                    },
-                );
+                if let Ok((effect, brightness_pct, wheel_mode, win_lock)) =
+                    msg.body().deserialize::<(String, u8, String, bool)>()
+                {
+                    let _ = app.emit(
+                        "daemon-state",
+                        StatePayload {
+                            effect,
+                            brightness_pct,
+                            wheel_mode,
+                            win_lock,
+                        },
+                    );
+                }
             }
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
     });
 }
