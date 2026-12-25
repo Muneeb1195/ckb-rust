@@ -66,14 +66,15 @@ if [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]]; then
   install -d -o "$TARGET_USER" -g "$TARGET_USER" "$USER_HOME/.config/systemd/user"
   install -o "$TARGET_USER" -g "$TARGET_USER" -m 644 "$SCRIPT_DIR/systemd/ckb-rust-tray.service" "$USER_HOME/.config/systemd/user/ckb-rust-tray.service"
   if [[ -d "$USER_RUNTIME" ]]; then
-    su - "$TARGET_USER" -c "XDG_RUNTIME_DIR='$USER_RUNTIME' DBUS_SESSION_BUS_ADDRESS='unix:path=$USER_RUNTIME/bus' systemctl --user daemon-reload && XDG_RUNTIME_DIR='$USER_RUNTIME' DBUS_SESSION_BUS_ADDRESS='unix:path=$USER_RUNTIME/bus' systemctl --user enable --now ckb-rust-tray.service" || true
+    su - "$TARGET_USER" -c "XDG_RUNTIME_DIR='$USER_RUNTIME' DBUS_SESSION_BUS_ADDRESS='unix:path=$USER_RUNTIME/bus' systemctl --user daemon-reload && XDG_RUNTIME_DIR='$USER_RUNTIME' DBUS_SESSION_BUS_ADDRESS='unix:path=$USER_RUNTIME/bus' systemctl --user enable ckb-rust-tray.service && XDG_RUNTIME_DIR='$USER_RUNTIME' DBUS_SESSION_BUS_ADDRESS='unix:path=$USER_RUNTIME/bus' systemctl --user restart ckb-rust-tray.service" || true
   fi
 fi
 
 echo "Reloading D-Bus and starting ckb-rust-daemon.service..."
 systemctl reload dbus || true
 systemctl daemon-reload
-systemctl enable --now ckb-rust-daemon.service
+systemctl enable ckb-rust-daemon.service
+systemctl restart ckb-rust-daemon.service
 
 echo ""
 echo "Done! Status:"

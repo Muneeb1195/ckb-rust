@@ -550,23 +550,26 @@ fn main() {
         let Ok(conn) = zbus::Connection::session().await else {
             return Some(None);
         };
-        let Ok(reply) = conn
+        match conn
             .request_name_with_flags(
                 GUI_BUS_NAME,
                 zbus::fdo::RequestNameFlags::DoNotQueue.into(),
             )
             .await
-        else {
-            return Some(None);
-        };
-        if reply != zbus::fdo::RequestNameReply::PrimaryOwner {
-            let method = if want_toggle { "Toggle" } else { "Show" };
-            let _ = conn
-                .call_method(Some(GUI_BUS_NAME), GUI_BUS_PATH, Some(GUI_BUS_IFACE), method, &())
-                .await;
-            return None;
+        {
+            Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => Some(Some(conn)),
+            Ok(_) | Err(zbus::Error::NameTaken) => {
+                let method = if want_toggle { "Toggle" } else { "Show" };
+                let _ = conn
+                    .call_method(Some(GUI_BUS_NAME), GUI_BUS_PATH, Some(GUI_BUS_IFACE), method, &())
+                    .await;
+                None
+            }
+            Err(e) => {
+                eprintln!("gui: D-Bus request_name failed: {e}");
+                Some(None)
+            }
         }
-        Some(Some(conn))
     });
     let Some(gui_conn) = claimed_conn else {
         // An existing instance was focused or toggled; exit cleanly.
@@ -581,10 +584,9 @@ fn main() {
                 let ctrl = GuiController {
                     app: handle.clone(),
                 };
-                let conn_srv = conn.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = conn_srv.object_server().at(GUI_BUS_PATH, ctrl).await;
-                });
+                let _ = tauri::async_runtime::block_on(
+                    conn.object_server().at(GUI_BUS_PATH, ctrl),
+                );
                 app.manage(GuiBusGuard(Some(conn)));
             } else {
                 app.manage(GuiBusGuard(None));
