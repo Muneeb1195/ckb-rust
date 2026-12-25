@@ -149,17 +149,20 @@ fn configure_user_audio_env(cmd: &mut Command) {
     }
 }
 
-fn spawn_capture() -> Option<Child> {
+fn spawn_pw_cat() -> Option<Child> {
     let mut pw = Command::new("pw-cat");
     pw.args([
         "--record",
+        "--raw",
         "--format",
         "f32",
         "--rate",
         "16000",
         "--channels",
         "1",
-        "--stream-properties",
+        "--latency",
+        "20ms",
+        "-P",
         "stream.capture.sink=true",
         "-",
     ])
@@ -167,14 +170,16 @@ fn spawn_capture() -> Option<Child> {
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
     configure_user_audio_env(&mut pw);
-    if let Ok(child) = pw.spawn() {
-        return Some(child);
-    }
+    pw.spawn().ok()
+}
+
+fn spawn_parec() -> Option<Child> {
     let mut pa = Command::new("parec");
     pa.args([
         "--format=float32le",
         "--rate=16000",
         "--channels=1",
+        "--latency-msec=20",
         "--device=@DEFAULT_MONITOR@",
     ])
     .stdin(Stdio::null())
@@ -182,6 +187,14 @@ fn spawn_capture() -> Option<Child> {
     .stderr(Stdio::null());
     configure_user_audio_env(&mut pa);
     pa.spawn().ok()
+}
+
+fn spawn_capture(use_parec: bool) -> Option<Child> {
+    if use_parec {
+        spawn_parec().or_else(spawn_pw_cat)
+    } else {
+        spawn_pw_cat().or_else(spawn_parec)
+    }
 }
 
 /// Shared, live-updating audio spectrum snapshot.
@@ -217,8 +230,10 @@ impl AudioSpectrum {
             let mut samples = [0.0f32; FRAME_SAMPLES];
             let mut bank = GoertzelBank::new(SAMPLE_RATE);
 
+            let mut use_parec = false;
             while !stop_bg.load(Ordering::Relaxed) {
-                let Some(mut child) = spawn_capture() else {
+                let Some(mut child) = spawn_capture(use_parec) else {
+                    use_parec = !use_parec;
                     thread::sleep(Duration::from_secs(2));
                     continue;
                 };
@@ -227,14 +242,17 @@ impl AudioSpectrum {
                     pid_bg.store(0, Ordering::Relaxed);
                     let _ = child.kill();
                     let _ = child.wait();
+                    use_parec = !use_parec;
                     thread::sleep(Duration::from_secs(2));
                     continue;
                 };
 
+                let mut got_frame = false;
                 while !stop_bg.load(Ordering::Relaxed) {
                     if stdout.read_exact(&mut raw).is_err() {
                         break;
                     }
+                    got_frame = true;
                     for (i, chunk) in raw.as_chunks::<4>().0.iter().enumerate() {
                         samples[i] = f32::from_le_bytes(*chunk);
                     }
@@ -257,6 +275,10 @@ impl AudioSpectrum {
                 pid_bg.store(0, Ordering::Relaxed);
                 let _ = child.kill();
                 let _ = child.wait();
+                if !got_frame && !stop_bg.load(Ordering::Relaxed) {
+                    use_parec = !use_parec;
+                    thread::sleep(Duration::from_secs(1));
+                }
             }
         });
 
