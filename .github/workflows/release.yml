@@ -1,0 +1,255 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libusb-1.0-0-dev \
+            libdbus-1-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            pkg-config \
+            dpkg-dev \
+            rpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries
+        run: |
+          cargo build --release --locked --workspace
+          cargo build --release --locked --manifest-path gui/src-tauri/Cargo.toml
+
+      - name: Package tarball, .deb, and .rpm
+        env:
+          RAW_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${RAW_TAG#v}"
+          mkdir -p dist
+
+          # ── 1. Universal tarball ──
+          TAR_ROOT="dist/ckb-rust-v${VERSION}-x86_64-linux"
+          mkdir -p "$TAR_ROOT"
+          cp target/release/ckb-rust-daemon target/release/ckb-rust "$TAR_ROOT/"
+          cp gui/src-tauri/target/release/ckb-rust-gui "$TAR_ROOT/"
+          cp -r packaging README.md LICENSE "$TAR_ROOT/"
+          tar -C dist -czf "dist/ckb-rust-v${VERSION}-x86_64-linux.tar.gz" "ckb-rust-v${VERSION}-x86_64-linux"
+          rm -rf "$TAR_ROOT"
+
+          # ── 2. Shared /usr staging tree ──
+          STAGE="$(mktemp -d)"
+          install -Dm755 target/release/ckb-rust-daemon "$STAGE/usr/bin/ckb-rust-daemon"
+          install -Dm755 target/release/ckb-rust "$STAGE/usr/bin/ckb-rust"
+          install -Dm755 gui/src-tauri/target/release/ckb-rust-gui "$STAGE/usr/bin/ckb-rust-gui"
+          install -Dm644 packaging/ckb-rust.desktop "$STAGE/usr/share/applications/ckb-rust.desktop"
+          install -Dm644 packaging/dbus/org.ckb.Rust.Daemon.conf "$STAGE/usr/share/dbus-1/system.d/org.ckb.Rust.Daemon.conf"
+          install -d "$STAGE/usr/lib/systemd/system" "$STAGE/usr/lib/systemd/user"
+          sed 's|/usr/local/bin/|/usr/bin/|g' packaging/systemd/ckb-rust-daemon-system.service \
+            > "$STAGE/usr/lib/systemd/system/ckb-rust-daemon.service"
+          chmod 644 "$STAGE/usr/lib/systemd/system/ckb-rust-daemon.service"
+          sed 's|/usr/local/bin/|/usr/bin/|g' packaging/systemd/ckb-rust-tray.service \
+            > "$STAGE/usr/lib/systemd/user/ckb-rust-tray.service"
+          chmod 644 "$STAGE/usr/lib/systemd/user/ckb-rust-tray.service"
+
+          # ── 3. Debian / Ubuntu .deb ──
+          DEB_DIR="dist/deb-root"
+          cp -a "$STAGE" "$DEB_DIR"
+          mkdir -p "$DEB_DIR/DEBIAN"
+          cat > "$DEB_DIR/DEBIAN/control" <<EOF
+          Package: ckb-rust
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Muneeb1195 <https://github.com/Muneeb1195/ckb-rust>
+          Depends: dbus, libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libusb-1.0-0
+          Recommends: pipewire, gstreamer1.0-tools, ffmpeg
+          Description: Native Rust Linux driver, D-Bus daemon, CLI, and Tauri GUI for Corsair devices
+           Lightweight Corsair keyboard and mouse driver featuring a system D-Bus daemon,
+           user-session tray companion, CLI, and on-demand Tauri 2 GUI.
+          EOF
+          cat > "$DEB_DIR/DEBIAN/postinst" <<'EOF'
+          #!/bin/sh
+          set -e
+          systemctl reload dbus >/dev/null 2>&1 || true
+          systemctl daemon-reload >/dev/null 2>&1 || true
+          echo "Enable system daemon: sudo systemctl enable --now ckb-rust-daemon.service"
+          echo "Enable user tray:     systemctl --user enable --now ckb-rust-tray.service"
+          EOF
+          cat > "$DEB_DIR/DEBIAN/prerm" <<'EOF'
+          #!/bin/sh
+          set -e
+          if [ "$1" = "remove" ]; then
+            systemctl disable --now ckb-rust-daemon.service >/dev/null 2>&1 || true
+          fi
+          EOF
+          chmod 755 "$DEB_DIR/DEBIAN/postinst" "$DEB_DIR/DEBIAN/prerm"
+          dpkg-deb --build --root-owner-group "$DEB_DIR" "dist/ckb-rust_${VERSION}_amd64.deb"
+          rm -rf "$DEB_DIR"
+
+          # ── 4. Fedora / RHEL / openSUSE .rpm ──
+          RPM_TOP="$(mktemp -d)"
+          mkdir -p "$RPM_TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat > "$RPM_TOP/SPECS/ckb-rust.spec" <<EOF
+          Name:           ckb-rust
+          Version:        ${VERSION}
+          Release:        1
+          Summary:        Native Rust Linux driver for Corsair keyboards and mice
+          License:        GPL-2.0-or-later
+          URL:            https://github.com/Muneeb1195/ckb-rust
+          AutoReqProv:    no
+          Requires:       dbus, gtk3, webkit2gtk4.1, libusb1
+
+          %description
+          Native Rust Linux driver, system D-Bus daemon, user-session tray helper,
+          CLI, and on-demand Tauri 2 GUI for Corsair keyboards and mice.
+
+          %install
+          rm -rf %{buildroot}
+          mkdir -p %{buildroot}
+          cp -a ${STAGE}/* %{buildroot}/
+
+          %files
+          /usr/bin/ckb-rust-daemon
+          /usr/bin/ckb-rust
+          /usr/bin/ckb-rust-gui
+          /usr/share/applications/ckb-rust.desktop
+          /usr/share/dbus-1/system.d/org.ckb.Rust.Daemon.conf
+          /usr/lib/systemd/system/ckb-rust-daemon.service
+          /usr/lib/systemd/user/ckb-rust-tray.service
+
+          %post
+          systemctl reload dbus >/dev/null 2>&1 || true
+          systemctl daemon-reload >/dev/null 2>&1 || true
+
+          %preun
+          if [ \$1 -eq 0 ]; then
+            systemctl disable --now ckb-rust-daemon.service >/dev/null 2>&1 || true
+          fi
+          EOF
+          rpmbuild --define "_topdir $RPM_TOP" -bb "$RPM_TOP/SPECS/ckb-rust.spec"
+          cp "$RPM_TOP"/RPMS/x86_64/*.rpm dist/
+          rm -rf "$RPM_TOP" "$STAGE"
+          ls -lh dist/
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/*
+
+  build-arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm git rust pkgconf dbus gtk3 webkit2gtk-4.1 libusb
+
+      - uses: actions/checkout@v4
+
+      - name: Build Arch/CachyOS package
+        run: |
+          useradd -m -s /bin/bash builder
+          chown -R builder:builder .
+          su builder -c "cd packaging/arch && makepkg -f --noconfirm"
+          ls -lh packaging/arch/*.pkg.tar.zst
+
+      - name: Upload Arch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: packaging/arch/*.pkg.tar.zst
+
+  publish:
+    needs: [build-linux, build-arch]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "ckb-rust $TAG" \
+            --notes "$(cat <<'EOF'
+          Initial public release of **ckb-rust** — a lean, native Rust Linux driver for Corsair keyboards and mice featuring a system-level D-Bus daemon, user-session tray helper, CLI, and on-demand Tauri 2 GUI.
+
+          ### Highlights
+          - **16 lighting effects + zone-masked layers** (including PipeWire/PulseAudio spectrum, Screen Ambilight, Thermal, Load, Reactive, Ripple, Per-Key)
+          - **Full key remapping, macros & Control Wheel profiles** with live 8-LED ring gauge
+          - **Bragi, NXP v2, and Legacy protocol backends** (130+ Corsair VID:PIDs; verified on K100 RGB Optical-Mechanical `1b1c:1bc5`)
+          - **Mouse DPI stages (0–4, 100–26000 DPI) & Angle Snapping**, multi-device **Sync All**, wireless battery status, and polling rate (`125–8000 Hz`)
+          - **App-aware auto-profile switching** (`/proc/<pid>/comm`), `.ckb` & JSON profile export/import
+          - **Dynamic USB hotplug** & **`systemd-logind` sleep/wake recovery** (delay inhibitor + sysfs USB reset)
+
+          ### Installation
+
+          **Ubuntu / Debian:**
+          ```sh
+          sudo dpkg -i ckb-rust_*_amd64.deb
+          sudo systemctl enable --now ckb-rust-daemon.service
+          systemctl --user enable --now ckb-rust-tray.service
+          ```
+
+          **Fedora / RHEL / openSUSE:**
+          ```sh
+          sudo rpm -i ckb-rust-*.x86_64.rpm
+          sudo systemctl enable --now ckb-rust-daemon.service
+          systemctl --user enable --now ckb-rust-tray.service
+          ```
+
+          **Arch / CachyOS:**
+          ```sh
+          sudo pacman -U ckb-rust-*-x86_64.pkg.tar.zst
+          sudo systemctl enable --now ckb-rust-daemon.service
+          systemctl --user enable --now ckb-rust-tray.service
+          ```
+
+          **Any other Linux distro (tarball):**
+          ```sh
+          tar -xzf ckb-rust-*-x86_64-linux.tar.gz
+          cd ckb-rust-*-x86_64-linux
+          sudo install -m755 ckb-rust-daemon ckb-rust ckb-rust-gui /usr/local/bin/
+          ```
+          EOF
+          )" \
+            release-assets/*
