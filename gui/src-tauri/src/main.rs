@@ -544,6 +544,53 @@ fn spawn_state_listener(app: tauri::AppHandle) {
     });
 }
 
+fn spawn_devices_listener(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let Ok(conn) = connect_daemon_bus().await else {
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                })
+                .await;
+                continue;
+            };
+            let Ok(proxy) = zbus::Proxy::new(
+                &conn,
+                "org.ckb.Rust.Daemon",
+                "/org/ckb/Rust/Daemon",
+                "org.ckb.Rust.Daemon1",
+            )
+            .await
+            else {
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                })
+                .await;
+                continue;
+            };
+            let Ok(mut stream) = proxy.receive_signal("DevicesChanged").await else {
+                let _ = tauri::async_runtime::spawn_blocking(|| {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                })
+                .await;
+                continue;
+            };
+            while std::future::poll_fn(|cx| {
+                zbus::export::futures_core::Stream::poll_next(std::pin::Pin::new(&mut stream), cx)
+            })
+            .await
+            .is_some()
+            {
+                let _ = app.emit("daemon-devices", ());
+            }
+            let _ = tauri::async_runtime::spawn_blocking(|| {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            })
+            .await;
+        }
+    });
+}
+
 fn main() {
     let want_toggle = std::env::args().any(|a| a == "--toggle");
     let claimed_conn = tauri::async_runtime::block_on(async {
@@ -591,6 +638,7 @@ fn main() {
             } else {
                 app.manage(GuiBusGuard(None));
             }
+            spawn_devices_listener(handle.clone());
             spawn_state_listener(handle);
             Ok(())
         })

@@ -63,12 +63,12 @@ pub fn enumerate_devices() -> Vec<DeviceInfo> {
 pub struct Manager {
     devices: Vec<DeviceInfo>,
     dynamic_devices: bool,
-    engines: HashMap<String, EngineHandle>,
+    engines: Arc<Mutex<HashMap<String, EngineHandle>>>,
     active_id: Mutex<String>,
     profiles: ProfileStore,
     bindings: BindingStore,
     router: Option<Arc<InputRouter>>,
-    keymaps: HashMap<String, String>,
+    keymaps: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl Manager {
@@ -123,6 +123,24 @@ impl Manager {
         router: Option<Arc<InputRouter>>,
         active_id: String,
     ) -> Self {
+        Self::with_shared_engines(
+            devices,
+            dynamic_devices,
+            Arc::new(Mutex::new(engines)),
+            Arc::new(Mutex::new(keymaps)),
+            router,
+            active_id,
+        )
+    }
+
+    pub fn with_shared_engines(
+        devices: Vec<DeviceInfo>,
+        dynamic_devices: bool,
+        engines: Arc<Mutex<HashMap<String, EngineHandle>>>,
+        keymaps: Arc<Mutex<HashMap<String, String>>>,
+        router: Option<Arc<InputRouter>>,
+        active_id: String,
+    ) -> Self {
         Self {
             devices,
             dynamic_devices,
@@ -133,6 +151,37 @@ impl Manager {
             router,
             keymaps,
         }
+    }
+
+    pub fn register_engine(
+        &self,
+        id: String,
+        handle: EngineHandle,
+        keymap_json: Option<String>,
+    ) {
+        if let Ok(mut map) = self.engines.lock() {
+            map.insert(id.clone(), handle);
+        }
+        if let Some(json) = keymap_json {
+            if let Ok(mut km) = self.keymaps.lock() {
+                km.insert(id, json);
+            }
+        }
+    }
+
+    pub fn remove_engine(&self, id: &str) -> Option<EngineHandle> {
+        let removed = self.engines.lock().ok()?.remove(id);
+        if let Ok(mut km) = self.keymaps.lock() {
+            km.remove(id);
+        }
+        removed
+    }
+
+    pub fn all_engines(&self) -> Vec<(String, EngineHandle)> {
+        self.engines
+            .lock()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default()
     }
 
     fn active_device_id(&self) -> String {
@@ -150,21 +199,23 @@ impl Manager {
         }
     }
 
-    fn engine(&self) -> Result<&EngineHandle, zbus::fdo::Error> {
+    fn engine(&self) -> Result<EngineHandle, zbus::fdo::Error> {
         let id = self.active_device_id();
         self.engines
-            .get(&id)
-            .or_else(|| self.engines.values().next())
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&id).or_else(|| m.values().next()).cloned())
             .ok_or_else(|| {
                 zbus::fdo::Error::Failed("engine not running (start ckb-rust-daemon with --engine)".into())
             })
     }
 
-    fn optional_engine(&self) -> Option<&EngineHandle> {
+    fn optional_engine(&self) -> Option<EngineHandle> {
         let id = self.active_device_id();
         self.engines
-            .get(&id)
-            .or_else(|| self.engines.values().next())
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&id).or_else(|| m.values().next()).cloned())
     }
 
     /// Run an operation against the live `InputRouter` if running, or fall back
@@ -191,12 +242,13 @@ impl Manager {
     }
 
     async fn emit_state(&self, emitter: &SignalEmitter<'_>) {
-        let effect = self
-            .optional_engine()
+        let eng = self.optional_engine();
+        let effect = eng
+            .as_ref()
             .map(EngineHandle::current)
             .unwrap_or_default();
-        let pct = self
-            .optional_engine()
+        let pct = eng
+            .as_ref()
             .map(EngineHandle::current_brightness_percent)
             .unwrap_or(100);
         crate::engine::save_last_state(&effect, pct);
@@ -242,7 +294,8 @@ impl Manager {
     /// Switch the active engine target device by `vid:pid`.
     async fn set_active_device(&self, id: String) -> Result<String, zbus::fdo::Error> {
         let norm = id.trim().to_ascii_lowercase();
-        if !self.engines.contains_key(&norm) {
+        let exists = self.engines.lock().is_ok_and(|m| m.contains_key(&norm));
+        if !exists {
             return Err(zbus::fdo::Error::InvalidArgs(format!(
                 "no engine available for device '{id}'"
             )));
@@ -276,6 +329,7 @@ impl Manager {
     /// Name of the effect currently applied.
     async fn current_effect(&self) -> String {
         self.optional_engine()
+            .as_ref()
             .map(EngineHandle::current)
             .unwrap_or_default()
     }
@@ -298,6 +352,7 @@ impl Manager {
     /// Current brightness level (0-3).
     async fn current_brightness(&self) -> u8 {
         self.optional_engine()
+            .as_ref()
             .map(EngineHandle::current_brightness)
             .unwrap_or_default()
     }
@@ -325,6 +380,7 @@ impl Manager {
     /// Current brightness percentage (0-100).
     async fn current_brightness_percent(&self) -> u8 {
         self.optional_engine()
+            .as_ref()
             .map(EngineHandle::current_brightness_percent)
             .unwrap_or(100)
     }
@@ -434,7 +490,7 @@ impl Manager {
 
     /// `(battery_percent, battery_status)` for wireless devices; `(0, 0)` otherwise.
     async fn battery_status(&self) -> (u8, u8) {
-        let Some(engine) = self.optional_engine().cloned() else {
+        let Some(engine) = self.optional_engine() else {
             return (0, 0);
         };
         run_engine(engine, |e| e.battery())
@@ -472,9 +528,9 @@ impl Manager {
     async fn get_keymap(&self) -> String {
         let id = self.active_device_id();
         self.keymaps
-            .get(&id)
-            .cloned()
-            .or_else(|| self.keymaps.values().next().cloned())
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&id).or_else(|| m.values().next()).cloned())
             .unwrap_or_default()
     }
 
@@ -573,6 +629,10 @@ impl Manager {
         win_lock: bool,
     ) -> zbus::Result<()>;
 
+    /// Emitted when supported Corsair devices are plugged in or removed.
+    #[zbus(signal)]
+    pub async fn devices_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
     /// Emitted when running as a root system service so the user-session tray
     /// helper executes `Action::Command` bindings as the logged-in user.
     #[zbus(signal)]
@@ -611,5 +671,19 @@ mod tests {
         assert_eq!(bragi::poll_index(4000), Some(6));
         assert_eq!(bragi::poll_index(8000), Some(7));
         assert_eq!(bragi::poll_index(333), None);
+    }
+
+    #[test]
+    fn manager_registers_and_removes_engines_dynamically() {
+        let m = Manager::new(Vec::new(), None);
+        assert!(m.engine().is_err());
+        let handle = crate::engine::spawn(0x1b1c, 0x1bc5);
+        m.register_engine("1b1c:1bc5".into(), handle, Some("{}".into()));
+        assert_eq!(m.all_engines().len(), 1);
+        assert!(m.engine().is_ok());
+        let removed = m.remove_engine("1b1c:1bc5").expect("engine removed");
+        removed.shutdown();
+        assert!(m.all_engines().is_empty());
+        assert!(m.engine().is_err());
     }
 }

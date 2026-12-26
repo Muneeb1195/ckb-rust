@@ -142,18 +142,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn a lazy engine for every attached Bragi device (falling back to the
     // K100 ID if none are plugged in at startup).
-    let mut engines = std::collections::HashMap::new();
-    let mut keymaps = std::collections::HashMap::new();
+    let engines: Arc<std::sync::Mutex<std::collections::HashMap<String, ckb_rust_daemon::engine::EngineHandle>>> =
+        Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+    let keymaps: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     let mut primary_engine = None;
     let mut active_id = String::new();
     let mut router: Option<Arc<InputRouter>> = None;
     let grab_guard: Arc<std::sync::Mutex<Option<ckb_rust_daemon::input::GrabGuard>>> =
         Arc::new(std::sync::Mutex::new(None));
     let shutdown_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let engine_enabled = args.iter().any(|a| a == "--engine");
+    let no_grab = args.iter().any(|a| a == "--no-grab");
     let (state_tx, mut state_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
-    if args.iter().any(|a| a == "--engine") {
+    if engine_enabled {
         let mut bragi_entries: Vec<&'static DeviceEntry> = attached
             .iter()
             .copied()
@@ -171,7 +175,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let id = format!("{:04x}:{:04x}", entry.vid, entry.pid);
             let km = ckb_devices::keymap_for(entry.vid, entry.pid);
             if let Some(json) = km.and_then(|k| serde_json::to_string(k).ok()) {
-                keymaps.insert(id.clone(), json);
+                keymaps.lock().unwrap().insert(id.clone(), json);
             }
             if idx == 0 {
                 let router_slot: Arc<OnceLock<Arc<InputRouter>>> = Arc::new(OnceLock::new());
@@ -199,7 +203,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = tx_cmd.send(cmd.to_string());
                     }));
                 }
-                if !args.iter().any(|a| a == "--no-grab") {
+                if !no_grab {
                     if let Some(g) = input_router.start_evdev_grab() {
                         *grab_guard.lock().unwrap() = Some(g);
                     } else {
@@ -224,9 +228,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 router = Some(input_router);
                 primary_engine = Some(handle.clone());
                 active_id = id.clone();
-                engines.insert(id, handle);
+                engines.lock().unwrap().insert(id, handle);
             } else {
-                engines.insert(id, ckb_rust_daemon::engine::spawn(entry.vid, entry.pid));
+                engines
+                    .lock()
+                    .unwrap()
+                    .insert(id, ckb_rust_daemon::engine::spawn(entry.vid, entry.pid));
             }
         }
         // Restore last active effect/brightness so software mode, wheel ring,
@@ -243,17 +250,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         println!(
             "effect engine ready ({} device(s), active: {active_id})",
-            engines.len()
+            engines.lock().unwrap().len()
         );
     }
 
-    let manager = Manager::with_engines(
+    let manager = Manager::with_shared_engines(
         attached.iter().map(|e| DeviceInfo::from(*e)).collect(),
         true,
         engines.clone(),
-        keymaps,
+        keymaps.clone(),
         router.clone(),
-        active_id,
+        active_id.clone(),
     );
     conn.object_server()
         .at("/org/ckb/Rust/Daemon", manager)
@@ -320,6 +327,176 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // Dynamic USB hotplug watcher: attach/detach engines and notify frontends.
+    if engine_enabled {
+        let conn_hp = conn.clone();
+        let engines_hp = engines.clone();
+        let keymaps_hp = keymaps.clone();
+        let stop_hp = shutdown_flag.clone();
+        let primary_id = active_id.clone();
+        let initial_ids: std::collections::HashSet<String> = attached
+            .iter()
+            .map(|e| format!("{:04x}:{:04x}", e.vid, e.pid))
+            .collect();
+        tokio::spawn(async move {
+            let mut prev_ids = initial_ids;
+            let Ok(iface_ref) = conn_hp
+                .object_server()
+                .interface::<_, Manager>("/org/ckb/Rust/Daemon")
+                .await
+            else {
+                return;
+            };
+            while !stop_hp.load(std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                if stop_hp.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(current) = tokio::task::spawn_blocking(enumerate).await else {
+                    continue;
+                };
+                let current_ids: std::collections::HashSet<String> = current
+                    .iter()
+                    .map(|e| format!("{:04x}:{:04x}", e.vid, e.pid))
+                    .collect();
+
+                // Attach newly plugged-in Bragi devices.
+                for entry in &current {
+                    if entry.protocol != ckb_devices::Protocol::Bragi {
+                        continue;
+                    }
+                    let id = format!("{:04x}:{:04x}", entry.vid, entry.pid);
+                    let already_present = engines_hp.lock().is_ok_and(|m| m.contains_key(&id));
+                    if !already_present {
+                        let km_json = ckb_devices::keymap_for(entry.vid, entry.pid)
+                            .and_then(|k| serde_json::to_string(k).ok());
+                        let handle = ckb_rust_daemon::engine::spawn(entry.vid, entry.pid);
+                        if let Ok(mut map) = engines_hp.lock() {
+                            map.insert(id.clone(), handle);
+                        }
+                        if let Some(json) = km_json {
+                            if let Ok(mut km) = keymaps_hp.lock() {
+                                km.insert(id.clone(), json);
+                            }
+                        }
+                        println!("hotplug: attached {id} ({})", entry.name);
+                    }
+                }
+
+                // Detach unplugged non-primary devices.
+                let removed_ids: Vec<String> = engines_hp
+                    .lock()
+                    .map(|m| {
+                        m.keys()
+                            .filter(|id| **id != primary_id && !current_ids.contains(*id))
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for id in removed_ids {
+                    let handle = engines_hp.lock().ok().and_then(|mut m| m.remove(&id));
+                    if let Ok(mut km) = keymaps_hp.lock() {
+                        km.remove(&id);
+                    }
+                    if let Some(h) = handle {
+                        println!("hotplug: detached {id}");
+                        let _ = tokio::task::spawn_blocking(move || h.shutdown()).await;
+                    }
+                }
+
+                if current_ids != prev_ids {
+                    prev_ids = current_ids;
+                    let _ = Manager::devices_changed(iface_ref.signal_emitter()).await;
+                }
+            }
+        });
+    }
+
+    // Suspend/resume hook: release evdev grab & restore hardware mode before
+    // sleep, then re-attach lighting & grab after wake.
+    if engine_enabled {
+        let engines_pw = engines.clone();
+        let router_pw = router.clone();
+        let grab_pw = grab_guard.clone();
+        let stop_pw = shutdown_flag.clone();
+        let tx_pw = state_tx.clone();
+        tokio::spawn(async move {
+            let Ok(sys) = zbus::Connection::system().await else {
+                return;
+            };
+            let Ok(proxy) = zbus::Proxy::new(
+                &sys,
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+            )
+            .await
+            else {
+                return;
+            };
+            let Ok(mut stream) = proxy.receive_signal("PrepareForSleep").await else {
+                return;
+            };
+            let mut saved_states: Vec<(ckb_rust_daemon::engine::EngineHandle, String, u8)> =
+                Vec::new();
+            while let Some(msg) = ckb_rust_daemon::config::next_stream_item(&mut stream).await {
+                if stop_pw.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(sleeping) = msg.body().deserialize::<bool>() else {
+                    continue;
+                };
+                if sleeping {
+                    let snapshot: Vec<(ckb_rust_daemon::engine::EngineHandle, String, u8)> =
+                        engines_pw
+                            .lock()
+                            .map(|m| {
+                                m.values()
+                                    .map(|h| (h.clone(), h.current(), h.current_brightness_percent()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                    saved_states = snapshot.clone();
+                    if let Ok(mut g) = grab_pw.lock() {
+                        drop(g.take());
+                    }
+                    let _ = tokio::task::spawn_blocking(move || {
+                        for (h, _, _) in snapshot {
+                            let _ = h.set(ckb_rust_daemon::engine::EffectSpec::Off);
+                        }
+                    })
+                    .await;
+                    println!("power: prepared for sleep (released grab, restored hardware mode)");
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    if !no_grab {
+                        if let Some(ref r) = router_pw {
+                            if let Some(g) = r.start_evdev_grab() {
+                                if let Ok(mut slot) = grab_pw.lock() {
+                                    *slot = Some(g);
+                                }
+                            }
+                        }
+                    }
+                    let to_restore = std::mem::take(&mut saved_states);
+                    let _ = tokio::task::spawn_blocking(move || {
+                        for (h, eff, pct) in to_restore {
+                            if let Some(spec) = ckb_rust_daemon::engine::EffectSpec::parse(&eff) {
+                                if spec != ckb_rust_daemon::engine::EffectSpec::Off {
+                                    let _ = h.set(spec);
+                                    let _ = h.brightness_percent(pct);
+                                }
+                            }
+                        }
+                    })
+                    .await;
+                    let _ = tx_pw.send(());
+                    println!("power: resumed from sleep (restored lighting & grab)");
+                }
+            }
+        });
+    }
+
     // Graceful shutdown: always release evdev grab before restoring hardware mode.
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
@@ -329,7 +506,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     shutdown_flag.store(true, std::sync::atomic::Ordering::Relaxed);
     drop(grab_guard.lock().unwrap().take());
-    for (_, handle) in engines {
+    let handles: Vec<ckb_rust_daemon::engine::EngineHandle> = engines
+        .lock()
+        .map(|mut m| m.drain().map(|(_, h)| h).collect())
+        .unwrap_or_default();
+    for handle in handles {
         handle.shutdown();
     }
     Ok(())

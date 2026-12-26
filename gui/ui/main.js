@@ -2143,5 +2143,8 @@ window.addEventListener("DOMContentLoaded", () => {
       }
       renderLighting();
     });
+    window.__TAURI__.event.listen("daemon-devices", () => {
+      refreshAll();
+    });
   }
 });
