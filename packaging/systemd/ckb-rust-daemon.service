@@ -1,6 +1,6 @@
 [Unit]
 Description=ckb-rust daemon (Corsair device driver)
-Documentation=https://github.com/ckb-next/ckb-next
+Documentation=https://github.com/Muneeb1195/ckb-rust
 After=dbus.service graphical-session.target
 
 [Service]
