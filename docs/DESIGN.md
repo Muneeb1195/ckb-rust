@@ -23,19 +23,28 @@
 ## 3. Architecture
 
 ```
-ckb-rust-daemon (systemd user service, udev-tagged hidraw access)
-  ├─ device layer      tables (devices crate) + protocol modules
-  ├─ effect engine     layer stack, reactive sources, plugin API
-  ├─ macro engine      evdev input + uinput output
-  └─ D-Bus API         org.ckb.Rust.Daemon
+ckb-rust-daemon --system --engine (root systemd service, Before=display-manager.service)
+  ├─ device layer      tables (devices crate) + protocol modules (bragi, nxp, legacy)
+  ├─ effect engine     layer stack, reactive sources, multi-device sync
+  ├─ macro engine      evdev input + uinput output (user commands delegated over D-Bus)
+  ├─ app watcher       /proc/<pid>/comm auto-profile switching
+  └─ D-Bus API         org.ckb.Rust.Daemon (system bus)
+ckb-rust-daemon --tray-only (systemd user service, graphical-session.target)
+  ├─ StatusNotifier    tray icon, live tooltip, quick menu
+  └─ session bridge    runs user shell commands and reports volume/mute state
 ckb-rust (CLI)         talks to the daemon over D-Bus
-ckb-rust-gui (Tauri)   launches on demand, exits when closed
+ckb-rust-gui (Tauri)   single-instance, launches on demand, hides/exits when closed
 ```
 
 - The daemon never links a GUI toolkit.
-- The GUI is a client of the D-Bus API like any other app.
-- Root is not required: udev rules tag Corsair hidraw devices for the user
-  session.
+- The GUI and CLI are clients of the system D-Bus API (with session-bus fallback
+  for local development).
+- Running the engine as a root system service initializes keyboards before the
+  login screen (no `usbhid` lockscreen freeze or `/dev/uinput` permission races).
+  User-configured shell commands are emitted over D-Bus and executed only by the
+  logged-in user's `--tray-only` helper, never as `root`.
+- Optional user-mode udev rules remain in `packaging/udev/70-ckb-rust.rules` for
+  non-system setups.
 
 ## 4. Reused from ckb-next (GPL-2.0)
 
