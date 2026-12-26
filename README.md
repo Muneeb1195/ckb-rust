@@ -61,7 +61,56 @@ packaging/   # systemd units, D-Bus policy, desktop file, installer/uninstaller,
 docs/        # design notes
 ```
 
-## Build & Install
+## Install (Prebuilt Packages)
+
+Download the latest release package for your distro from
+[GitHub Releases](https://github.com/Muneeb1195/ckb-rust/releases/latest)
+(optionally verify with `sha256sum -c SHA256SUMS.txt`).
+
+### Ubuntu / Debian (`.deb`)
+
+```sh
+sudo apt install ./ckb-rust_*_amd64.deb
+sudo systemctl enable --now ckb-rust-daemon.service
+systemctl --user enable --now ckb-rust-tray.service
+```
+
+### Fedora / RHEL / openSUSE (`.rpm`)
+
+```sh
+# Fedora / RHEL
+sudo dnf install ./ckb-rust-*.x86_64.rpm
+# openSUSE
+sudo zypper install ./ckb-rust-*.x86_64.rpm
+
+sudo systemctl enable --now ckb-rust-daemon.service
+systemctl --user enable --now ckb-rust-tray.service
+```
+
+### Arch / CachyOS (`.pkg.tar.zst`)
+
+```sh
+sudo pacman -U ckb-rust-*-x86_64.pkg.tar.zst
+sudo systemctl enable --now ckb-rust-daemon.service
+systemctl --user enable --now ckb-rust-tray.service
+```
+
+### Any Linux Distro (`.tar.gz`)
+
+```sh
+tar -xzf ckb-rust-*-x86_64-linux.tar.gz
+cd ckb-rust-*-x86_64-linux
+sudo install -m755 ckb-rust-daemon ckb-rust ckb-rust-gui /usr/local/bin/
+sudo install -Dm644 packaging/ckb-rust.desktop /usr/local/share/applications/ckb-rust.desktop
+sudo install -Dm644 packaging/dbus/org.ckb.Rust.Daemon.conf /etc/dbus-1/system.d/org.ckb.Rust.Daemon.conf
+sudo install -Dm644 packaging/systemd/ckb-rust-daemon-system.service /etc/systemd/system/ckb-rust-daemon.service
+install -Dm644 packaging/systemd/ckb-rust-tray.service ~/.config/systemd/user/ckb-rust-tray.service
+sudo systemctl reload dbus && sudo systemctl daemon-reload
+sudo systemctl enable --now ckb-rust-daemon.service
+systemctl --user daemon-reload && systemctl --user enable --now ckb-rust-tray.service
+```
+
+## Build from Source
 
 Requires a Rust toolchain and, for the GUI, `webkit2gtk-4.1` + GTK3 headers.
 
@@ -74,7 +123,7 @@ cargo build --release --manifest-path gui/src-tauri/Cargo.toml
 sudo ./packaging/install-system.sh
 ```
 
-### Arch / CachyOS
+Or build an Arch / CachyOS package locally:
 
 ```sh
 cd packaging/arch
