@@ -480,12 +480,12 @@ pub fn parse_wpctl_volume(output: &str) -> Option<(u8, bool)> {
 }
 
 fn read_system_volume() -> Option<(u8, bool)> {
-    let out = Command::new("wpctl")
-        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+    let mut cmd = Command::new("wpctl");
+    cmd.args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .stderr(Stdio::null());
+    crate::audio::configure_user_audio_env(&mut cmd);
+    let out = cmd.output().ok()?;
     if out.status.success() {
         let text = String::from_utf8_lossy(&out.stdout);
         if let Some(parsed) = parse_wpctl_volume(&text) {

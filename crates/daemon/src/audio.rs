@@ -127,7 +127,7 @@ fn find_pipewire_runtime_uid() -> Option<u32> {
     None
 }
 
-fn configure_user_audio_env(cmd: &mut Command) {
+pub(crate) fn configure_user_audio_env(cmd: &mut Command) {
     if std::env::var_os("XDG_RUNTIME_DIR").is_some() {
         return;
     }
