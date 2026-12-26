@@ -142,6 +142,11 @@ pub enum Command {
     Battery(mpsc::Sender<Result<(u8, u8), String>>),
     /// Get (None) or set (Some bool) mouse angle snapping.
     AngleSnap(Option<bool>, mpsc::Sender<Result<bool, String>>),
+    /// Get (None) or set `Some((stage 0..=4, x_dpi, y_dpi))` mouse DPI.
+    Dpi(
+        Option<(u8, u16, u16)>,
+        mpsc::Sender<Result<(u8, u16, u16), String>>,
+    ),
     Shutdown,
 }
 
@@ -257,9 +262,29 @@ impl EngineHandle {
         self.call(Command::Battery)
     }
 
+    /// Get mouse angle snapping (`bragi::property::ANGLE_SNAP`).
+    pub fn angle_snap(&self) -> Result<bool, String> {
+        self.call(|ack| Command::AngleSnap(None, ack))
+    }
+
     /// Set mouse angle snapping (`bragi::property::ANGLE_SNAP`).
     pub fn set_angle_snap(&self, enabled: bool) -> Result<bool, String> {
         self.call(|ack| Command::AngleSnap(Some(enabled), ack))
+    }
+
+    /// Read current `(stage 0..=4, x_dpi, y_dpi)` from a mouse.
+    pub fn dpi(&self) -> Result<(u8, u16, u16), String> {
+        self.call(|ack| Command::Dpi(None, ack))
+    }
+
+    /// Set mouse DPI stage (`0..=4`) and X/Y DPI (`100..=26000`).
+    pub fn set_dpi(&self, stage: u8, x: u16, y: u16) -> Result<(u8, u16, u16), String> {
+        if stage > 4 {
+            return Err(format!("DPI stage {stage} out of range (0-4)"));
+        }
+        let x = x.clamp(100, 26_000);
+        let y = y.clamp(100, 26_000);
+        self.call(|ack| Command::Dpi(Some((stage, x, y)), ack))
     }
 
     fn call<R: Send + 'static>(
@@ -570,6 +595,39 @@ impl<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> Worker<T, F> {
         })
     }
 
+    fn apply_dpi(&mut self, value: Option<(u8, u16, u16)>) -> Result<(u8, u16, u16), String> {
+        self.with_device(|dev| match value {
+            Some((stage, x, y)) => {
+                dev.set(bragi::property::DPI_INDEX, u16::from(stage))
+                    .map_err(|e| format!("{e}"))?;
+                dev.set(bragi::property::DPI_X, x)
+                    .map_err(|e| format!("{e}"))?;
+                dev.set(bragi::property::DPI_Y, y)
+                    .map_err(|e| format!("{e}"))?;
+                if let Some((px, py)) = bragi::dpi_stage_props(stage) {
+                    let _ = dev.set(px, x);
+                    let _ = dev.set(py, y);
+                }
+                Ok((stage, x, y))
+            }
+            None => {
+                let stage = dev
+                    .get(bragi::property::DPI_INDEX)
+                    .map(|v| (v as u8).min(4))
+                    .unwrap_or(0);
+                let x = dev
+                    .get(bragi::property::DPI_X)
+                    .map(|v| v as u16)
+                    .unwrap_or(800);
+                let y = dev
+                    .get(bragi::property::DPI_Y)
+                    .map(|v| v as u16)
+                    .unwrap_or(x);
+                Ok((stage, x, y))
+            }
+        })
+    }
+
     fn handle_command(&mut self, cmd: Command) -> bool {
         match cmd {
             Command::Set(spec, ack) => {
@@ -608,6 +666,10 @@ impl<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> Worker<T, F> {
             }
             Command::AngleSnap(value, ack) => {
                 let _ = ack.send(self.apply_angle_snap(value));
+                true
+            }
+            Command::Dpi(value, ack) => {
+                let _ = ack.send(self.apply_dpi(value));
                 true
             }
             Command::Shutdown => false,
@@ -741,6 +803,266 @@ impl<T: Transport, F: FnMut() -> Result<BragiDevice<T>, Error>> Worker<T, F> {
         if let Some(mut s) = self.session.take() {
             detach(&mut s);
         }
+    }
+}
+
+pub fn spawn_for_entry(
+    entry: &ckb_devices::DeviceEntry,
+    on_input: Option<InputCallback>,
+) -> EngineHandle {
+    match entry.protocol {
+        ckb_devices::Protocol::Bragi => spawn_with_input(entry.vid, entry.pid, on_input),
+        ckb_devices::Protocol::Nxp => {
+            spawn_nxp(entry.vid, entry.pid, (entry.leds as usize).max(1))
+        }
+        ckb_devices::Protocol::Legacy => spawn_legacy(entry.vid, entry.pid),
+    }
+}
+
+pub fn spawn_nxp(vid: u16, pid: u16, leds: usize) -> EngineHandle {
+    let keymap = ckb_devices::keymap_for(vid, pid);
+    spawn_nxp_with(keymap, leds, move || {
+        let transport = UsbTransport::open(vid, pid)?;
+        Ok(crate::backend::NxpDevice::new(transport))
+    })
+}
+
+fn spawn_nxp_with<T, F>(keymap: Option<&'static Keymap>, leds: usize, mut open: F) -> EngineHandle
+where
+    T: Transport + Send + 'static,
+    F: FnMut() -> Result<crate::backend::NxpDevice<T>, crate::transport::TransportError>
+        + Send
+        + 'static,
+{
+    let leds = leds.max(1);
+    let (tx, rx) = mpsc::channel();
+    let current = Arc::new(Mutex::new("off".to_string()));
+    let brightness_pct = Arc::new(Mutex::new(100u8));
+    let indicators = Arc::new(Mutex::new(Indicators::default()));
+    let reactive = Arc::new(ReactiveState::new());
+    let layout = keymap.map(Layout::from_keymap).unwrap_or_default();
+
+    let current_bg = current.clone();
+    let bright_bg = brightness_pct.clone();
+    let reactive_bg = reactive.clone();
+    let handle = std::thread::spawn(move || {
+        let mut dev: Option<crate::backend::NxpDevice<T>> = None;
+        let mut effect: Option<Box<dyn Effect>> = None;
+        let mut frame_buf = vec![[0u8; 3]; leds];
+        let mut scaled_buf = vec![[0u8; 3]; leds];
+        let mut last_frame: Vec<Rgb> = Vec::new();
+        let mut last_valid = false;
+        let start = Instant::now();
+
+        'outer: loop {
+            let cmd = if dev.is_some() && effect.is_some() {
+                rx.try_recv().ok()
+            } else {
+                match rx.recv() {
+                    Ok(c) => Some(c),
+                    Err(_) => break 'outer,
+                }
+            };
+
+            if let Some(cmd) = cmd {
+                match cmd {
+                    Command::Set(spec, ack) => {
+                        let res = if spec == EffectSpec::Off {
+                            if let Some(mut d) = dev.take() {
+                                let _ = d.set_lighting_mode(false);
+                            }
+                            effect = None;
+                            last_valid = false;
+                            Ok(())
+                        } else {
+                            let open_res = if dev.is_none() {
+                                open()
+                                    .and_then(|mut d| {
+                                        d.set_lighting_mode(true)?;
+                                        Ok(d)
+                                    })
+                                    .map(|d| dev = Some(d))
+                                    .map_err(|e| format!("open nxp device: {e}"))
+                            } else {
+                                Ok(())
+                            };
+                            if open_res.is_ok() {
+                                effect = make_effect(&spec, &reactive_bg, keymap, leds);
+                                last_valid = false;
+                            }
+                            open_res
+                        };
+                        if res.is_ok() {
+                            if let Ok(mut c) = current_bg.lock() {
+                                *c = spec.name();
+                            }
+                        }
+                        if let Some(ack) = ack {
+                            let _ = ack.send(res);
+                        }
+                    }
+                    Command::BrightnessPercent(pct, ack) => {
+                        let pct = pct.min(100);
+                        if let Ok(mut b) = bright_bg.lock() {
+                            *b = pct;
+                        }
+                        last_valid = false;
+                        if let Some(ack) = ack {
+                            let _ = ack.send(Ok(()));
+                        }
+                    }
+                    Command::Invalidate => {
+                        last_valid = false;
+                    }
+                    Command::PollRate(Some(idx), ack) => {
+                        let res = if let Some(d) = dev.as_mut() {
+                            d.set_poll_rate(idx).map(|_| idx).map_err(|e| e.to_string())
+                        } else {
+                            open()
+                                .and_then(|mut d| {
+                                    d.set_poll_rate(idx)?;
+                                    Ok(idx)
+                                })
+                                .map_err(|e| e.to_string())
+                        };
+                        let _ = ack.send(res);
+                    }
+                    Command::PollRate(None, ack) => {
+                        let _ = ack.send(Ok(0));
+                    }
+                    Command::Identity(ack) => {
+                        let res = if let Some(d) = dev.as_mut() {
+                            d.read_identity().map_err(|e| e.to_string())
+                        } else {
+                            open()
+                                .and_then(|mut d| d.read_identity())
+                                .map_err(|e| e.to_string())
+                        };
+                        let _ = ack.send(res);
+                    }
+                    Command::Battery(ack) => {
+                        let _ = ack.send(Ok((0, 0)));
+                    }
+                    Command::AngleSnap(_, ack) => {
+                        let _ = ack.send(Ok(false));
+                    }
+                    Command::Dpi(_, ack) => {
+                        let _ = ack.send(Err("DPI control not yet implemented for NXP".into()));
+                    }
+                    Command::Shutdown => break 'outer,
+                }
+            }
+
+            if let (Some(d), Some(fx)) = (dev.as_mut(), effect.as_mut()) {
+                let t = start.elapsed().as_secs_f32();
+                fx.render(t, &layout, &mut frame_buf);
+                let pct = bright_bg.lock().map(|b| *b).unwrap_or(100);
+                let scale = f32::from(pct) / 100.0;
+                for (dst, src) in scaled_buf.iter_mut().zip(frame_buf.iter()) {
+                    *dst = src.map(|v| (f32::from(v) * scale).round() as u8);
+                }
+                if !last_valid || last_frame != scaled_buf {
+                    if d.write_rgb(&scaled_buf).is_ok() {
+                        last_frame.clone_from(&scaled_buf);
+                        last_valid = true;
+                    } else {
+                        dev = None;
+                        last_valid = false;
+                    }
+                }
+                std::thread::sleep(FRAME);
+            }
+        }
+
+        if let Some(mut d) = dev.take() {
+            let _ = d.set_lighting_mode(false);
+        }
+    });
+
+    EngineHandle {
+        tx,
+        current,
+        brightness_pct,
+        indicators,
+        reactive,
+        worker: Arc::new(Mutex::new(Some(handle))),
+    }
+}
+
+pub fn spawn_legacy(vid: u16, pid: u16) -> EngineHandle {
+    let (tx, rx) = mpsc::channel();
+    let current = Arc::new(Mutex::new("off".to_string()));
+    let brightness_pct = Arc::new(Mutex::new(100u8));
+    let indicators = Arc::new(Mutex::new(Indicators::default()));
+    let reactive = Arc::new(ReactiveState::new());
+
+    let current_bg = current.clone();
+    let bright_bg = brightness_pct.clone();
+    let handle = std::thread::spawn(move || {
+        let mut active = false;
+        while let Ok(cmd) = rx.recv() {
+            match cmd {
+                Command::Set(spec, ack) => {
+                    let enable_hw = spec == EffectSpec::Off;
+                    let xfer = crate::backend::legacy_hardware_mode_transfer(enable_hw);
+                    let res = crate::usb::send_control_transfer(vid, pid, xfer)
+                        .map_err(|e| e.to_string());
+                    if res.is_ok() {
+                        active = !enable_hw;
+                        if let Ok(mut c) = current_bg.lock() {
+                            *c = spec.name();
+                        }
+                    }
+                    if let Some(ack) = ack {
+                        let _ = ack.send(res);
+                    }
+                }
+                Command::BrightnessPercent(pct, ack) => {
+                    let pct = pct.min(100);
+                    let xfer = crate::backend::legacy_brightness_transfer(percent_to_level(pct));
+                    let res = crate::usb::send_control_transfer(vid, pid, xfer)
+                        .map_err(|e| e.to_string());
+                    if res.is_ok() {
+                        if let Ok(mut b) = bright_bg.lock() {
+                            *b = pct;
+                        }
+                    }
+                    if let Some(ack) = ack {
+                        let _ = ack.send(res);
+                    }
+                }
+                Command::Invalidate => {}
+                Command::PollRate(_, ack) => {
+                    let _ = ack.send(Err("polling rate not supported on legacy devices".into()));
+                }
+                Command::Identity(ack) => {
+                    let _ = ack.send(Ok((0, 0, 0)));
+                }
+                Command::Battery(ack) => {
+                    let _ = ack.send(Ok((0, 0)));
+                }
+                Command::AngleSnap(_, ack) => {
+                    let _ = ack.send(Ok(false));
+                }
+                Command::Dpi(_, ack) => {
+                    let _ = ack.send(Err("DPI not supported on legacy devices".into()));
+                }
+                Command::Shutdown => break,
+            }
+        }
+        if active {
+            let xfer = crate::backend::legacy_hardware_mode_transfer(true);
+            let _ = crate::usb::send_control_transfer(vid, pid, xfer);
+        }
+    });
+
+    EngineHandle {
+        tx,
+        current,
+        brightness_pct,
+        indicators,
+        reactive,
+        worker: Arc::new(Mutex::new(Some(handle))),
     }
 }
 
@@ -1160,5 +1482,32 @@ mod tests {
             assert_eq!(muted[led], [120, 15, 15]);
         }
         assert_eq!(muted[102], [255, 25, 25]);
+    }
+
+    #[test]
+    fn nxp_engine_streams_rgb_and_restores_hardware_mode() {
+        let shared = Arc::new(Mutex::new(FakeTransport::default()));
+        let shared2 = shared.clone();
+        let engine = spawn_nxp_with(None, 60, move || {
+            Ok(crate::backend::NxpDevice::new(ScriptTransport {
+                shared: shared2.clone(),
+                send_budget: None,
+            }))
+        });
+
+        engine.set(EffectSpec::Static([10, 20, 30])).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        engine.shutdown();
+
+        let sent = &shared.lock().unwrap().sent;
+        assert!(
+            sent.iter()
+                .any(|p| p[0] == ckb_devices::protocol::nxp::command::WRITE_BULK),
+            "expected NXP bulk RGB write"
+        );
+        let last = sent.last().expect("mode restore packet");
+        assert_eq!(last[0], ckb_devices::protocol::nxp::command::SET);
+        assert_eq!(last[1], ckb_devices::protocol::nxp::field::LIGHTING);
+        assert_eq!(last[2], 0x01, "must restore hardware lighting mode");
     }
 }

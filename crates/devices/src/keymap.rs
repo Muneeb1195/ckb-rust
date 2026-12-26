@@ -50,6 +50,7 @@ pub struct Keymap {
 }
 
 const K100_TOML: &str = include_str!("../keymaps/k100.toml");
+const MOUSE_TOML: &str = include_str!("../keymaps/mouse_standard.toml");
 
 fn derive_keymap(name: &str, leds: usize, keep: impl Fn(&KeyDef) -> bool) -> Keymap {
     let base = Keymap::by_name("k100").expect("k100 keymap exists");
@@ -110,6 +111,43 @@ impl Keymap {
                 Some(K100.get_or_init(|| {
                     let mut km: Keymap =
                         toml::from_str(K100_TOML).expect("k100.toml is a valid keymap");
+                    km.build_index();
+                    km
+                }))
+            }
+            "k100_iso" => {
+                static K100_ISO: OnceLock<Keymap> = OnceLock::new();
+                Some(K100_ISO.get_or_init(|| {
+                    let mut km = Keymap::by_name("k100")
+                        .expect("k100 keymap exists")
+                        .clone();
+                    km.name = "k100_iso".to_string();
+                    if let Some(lshift) = km.keys.iter_mut().find(|k| k.id == "lshift") {
+                        let iso_x = lshift.x + 1.3;
+                        let iso_y = lshift.y;
+                        let iso_h = lshift.h;
+                        lshift.w = 1.25;
+                        km.keys.push(KeyDef {
+                            id: "bslash_iso".into(),
+                            label: "\\".into(),
+                            led: 100,
+                            x: iso_x,
+                            y: iso_y,
+                            w: 1.0,
+                            h: iso_h,
+                            zone: "main".into(),
+                            evdev: Some(86),
+                        });
+                    }
+                    km.build_index();
+                    km
+                }))
+            }
+            "mouse" => {
+                static MOUSE: OnceLock<Keymap> = OnceLock::new();
+                Some(MOUSE.get_or_init(|| {
+                    let mut km: Keymap =
+                        toml::from_str(MOUSE_TOML).expect("mouse_standard.toml is valid");
                     km.build_index();
                     km
                 }))
@@ -321,5 +359,16 @@ mod tests {
                 assert!(k.y + k.h <= km.height + 0.01);
             }
         }
+    }
+
+    #[test]
+    fn mouse_and_iso_keymaps_are_valid() {
+        let mouse = Keymap::by_name("mouse").expect("mouse keymap exists");
+        assert!(mouse.keys.len() >= 10);
+        for k in &mouse.keys {
+            assert!(usize::from(k.led) < mouse.leds);
+        }
+        let iso = Keymap::by_name("k100_iso").expect("k100_iso keymap exists");
+        assert!(iso.keys.iter().any(|k| k.id == "bslash_iso"));
     }
 }

@@ -48,8 +48,22 @@ pub mod property {
     pub const PID: u8 = 0x12;
     pub const APP_VER: u8 = 0x13;
     pub const BLD_VER: u8 = 0x14;
+    pub const DPI_INDEX: u8 = 0x1e;
+    pub const DPI_MASK: u8 = 0x1f;
+    pub const DPI_X: u8 = 0x20;
+    pub const DPI_Y: u8 = 0x21;
+    pub const LIFT_HEIGHT: u8 = 0x2c;
     pub const HARDWARE_LAYOUT: u8 = 0x41;
     pub const BRIGHTNESS_COARSE: u8 = 0x44;
+}
+
+/// Property IDs `(x_prop, y_prop)` for Bragi mouse DPI stage `0..=4`.
+pub fn dpi_stage_props(stage: u8) -> Option<(u8, u8)> {
+    if stage <= 4 {
+        Some((0x2f + stage * 2, 0x30 + stage * 2))
+    } else {
+        None
+    }
 }
 
 /// Resources used to open handles.
@@ -513,5 +527,12 @@ mod tests {
         let mut zero = cw;
         zero[4..8].copy_from_slice(&0i32.to_le_bytes());
         assert_eq!(parse_input_report(&zero), None);
+    }
+
+    #[test]
+    fn dpi_stage_property_ids() {
+        assert_eq!(dpi_stage_props(0), Some((0x2f, 0x30)));
+        assert_eq!(dpi_stage_props(4), Some((0x37, 0x38)));
+        assert_eq!(dpi_stage_props(5), None);
     }
 }

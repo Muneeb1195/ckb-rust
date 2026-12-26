@@ -272,3 +272,34 @@ impl Drop for UsbTransport {
         // auto-detach restores the kernel driver on release
     }
 }
+
+/// Send a single vendor control transfer to a legacy Corsair USB device.
+pub fn send_control_transfer(
+    vid: u16,
+    pid: u16,
+    xfer: ckb_devices::protocol::legacy::ControlTransfer,
+) -> Result<(), TransportError> {
+    let ctx = Context::new().map_err(io)?;
+    let device = ctx
+        .devices()
+        .map_err(io)?
+        .iter()
+        .find(|d| {
+            d.device_descriptor()
+                .map(|desc| desc.vendor_id() == vid && desc.product_id() == pid)
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| TransportError(format!("device {vid:04x}:{pid:04x} not found")))?;
+    let handle = device.open().map_err(io)?;
+    handle
+        .write_control(
+            xfer.request_type,
+            xfer.request,
+            xfer.value,
+            xfer.index,
+            &[],
+            Duration::from_secs(2),
+        )
+        .map_err(io)?;
+    Ok(())
+}

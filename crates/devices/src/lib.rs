@@ -138,7 +138,13 @@ pub fn find(vid: u16, pid: u16) -> Option<&'static DeviceEntry> {
 /// Look up the compiled-in keymap for a device by USB vendor/product id.
 pub fn keymap_for(vid: u16, pid: u16) -> Option<&'static keymap::Keymap> {
     let entry = find(vid, pid)?;
-    keymap::Keymap::by_name(entry.keymap.as_deref()?)
+    if let Some(name) = entry.keymap.as_deref() {
+        return keymap::Keymap::by_name(name);
+    }
+    if entry.has(Capability::Dpi) {
+        return keymap::Keymap::by_name("mouse");
+    }
+    None
 }
 
 #[cfg(test)]

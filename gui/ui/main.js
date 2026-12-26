@@ -1302,9 +1302,58 @@ function deviceIcon() {
   </svg>`;
 }
 
+async function refreshMousePerf() {
+  try {
+    const [stage, x, y] = await invoke("get_dpi");
+    document.querySelectorAll("#dpi-stages .seg-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.stage) === Number(stage));
+    });
+    const sx = $("dpi-x-slider");
+    const sy = $("dpi-y-slider");
+    if (sx) {
+      sx.value = x;
+      updateRangeFill(sx);
+    }
+    if (sy) {
+      sy.value = y;
+      updateRangeFill(sy);
+    }
+    if ($("dpi-x-value")) $("dpi-x-value").textContent = String(x);
+    if ($("dpi-y-value")) $("dpi-y-value").textContent = String(y);
+    if ($("dpi-current")) $("dpi-current").textContent = x === y ? `${x} DPI` : `${x}×${y} DPI`;
+  } catch { /* ignore when device lacks DPI */ }
+  try {
+    const on = Boolean(await invoke("get_angle_snap"));
+    const cb = $("anglesnap-checkbox");
+    if (cb) cb.checked = on;
+    if ($("anglesnap-label")) $("anglesnap-label").textContent = on ? "On" : "Off";
+  } catch { /* ignore */ }
+}
+
 function renderDevices() {
   const list = $("device-list");
+  const syncToggle = $("sync-all-toggle");
+  if (syncToggle) {
+    syncToggle.classList.toggle("hidden", state.devices.length <= 1);
+    if (state.devices.length > 1) {
+      invoke("get_sync_all")
+        .then((on) => {
+          const cb = $("sync-all-checkbox");
+          if (cb) cb.checked = Boolean(on);
+        })
+        .catch(() => {});
+    }
+  }
   const primary = state.devices[0];
+  const mouseCard = $("mouse-perf-card");
+  if (mouseCard) {
+    const activeDev = state.devices.find((d) => d.id === state.activeDeviceId) || primary;
+    const isMouse = Boolean(activeDev && (activeDev.capabilities || []).includes("dpi"));
+    mouseCard.classList.toggle("hidden", !isMouse);
+    if (isMouse) {
+      refreshMousePerf();
+    }
+  }
   if (primary) {
     $("dev-name").textContent = primary.name;
     $("dev-id").textContent = primary.id;
@@ -1925,10 +1974,78 @@ function bindEvents() {
     });
   }
 
+  /* Mouse Performance (DPI stages + Angle Snapping) */
+  let dpiStage = 0;
+  let dpiTimer = null;
+  const pushDpi = () => {
+    const x = Number($("dpi-x-slider")?.value || 800);
+    const y = Number($("dpi-y-slider")?.value || x);
+    if ($("dpi-x-value")) $("dpi-x-value").textContent = String(x);
+    if ($("dpi-y-value")) $("dpi-y-value").textContent = String(y);
+    if ($("dpi-current")) $("dpi-current").textContent = x === y ? `${x} DPI` : `${x}×${y} DPI`;
+    clearTimeout(dpiTimer);
+    dpiTimer = setTimeout(() => {
+      invoke("set_dpi", { stage: dpiStage, x, y }).catch((err) => toast(String(err), "err"));
+    }, 120);
+  };
+  const dpiStagesEl = $("dpi-stages");
+  if (dpiStagesEl) {
+    dpiStagesEl.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-stage]");
+      if (!btn) return;
+      dpiStage = Number(btn.dataset.stage) || 0;
+      dpiStagesEl.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      pushDpi();
+    });
+  }
+  const dpiX = $("dpi-x-slider");
+  if (dpiX) {
+    dpiX.addEventListener("input", () => {
+      updateRangeFill(dpiX);
+      pushDpi();
+    });
+  }
+  const dpiY = $("dpi-y-slider");
+  if (dpiY) {
+    dpiY.addEventListener("input", () => {
+      updateRangeFill(dpiY);
+      pushDpi();
+    });
+  }
+  const snapCb = $("anglesnap-checkbox");
+  if (snapCb) {
+    snapCb.addEventListener("change", async () => {
+      const enabled = snapCb.checked;
+      try {
+        await invoke("set_angle_snap", { enabled });
+        if ($("anglesnap-label")) $("anglesnap-label").textContent = enabled ? "On" : "Off";
+        toast(enabled ? "Angle snapping enabled" : "Angle snapping disabled", "ok");
+      } catch (err) {
+        snapCb.checked = !enabled;
+        toast(String(err), "err");
+      }
+    });
+  }
+
   /* Quick topbar Hardware Mode button */
   const hwBtn = $("hw-mode-btn");
   if (hwBtn) {
     hwBtn.addEventListener("click", () => selectEffect("off"));
+  }
+
+  /* Multi-device Sync All toggle */
+  const syncAllCb = $("sync-all-checkbox");
+  if (syncAllCb) {
+    syncAllCb.addEventListener("change", async () => {
+      const enabled = syncAllCb.checked;
+      try {
+        await invoke("set_sync_all", { enabled });
+        toast(enabled ? "Syncing lighting across all devices" : "Sync All disabled", "ok");
+      } catch (err) {
+        syncAllCb.checked = !enabled;
+        toast(String(err), "err");
+      }
+    });
   }
 
   /* Effect category filter bar */

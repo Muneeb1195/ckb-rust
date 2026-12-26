@@ -102,6 +102,11 @@
                   </div>
                 </div>
                 <div class="canvas-head-right">
+                  <label class="toggle-switch hidden" id="sync-all-toggle" title="Sync lighting &amp; brightness across all attached devices">
+                    <span class="toggle-label">Sync All</span>
+                    <input type="checkbox" id="sync-all-checkbox" />
+                    <span class="toggle-track"></span>
+                  </label>
                   <span class="selection-badge hidden" id="selection-count">0 selected</span>
                   <span class="pill" id="current-pill">Off</span>
                 </div>
@@ -597,6 +602,50 @@
                 <button class="seg-btn" data-hz="2000">2000 Hz</button>
                 <button class="seg-btn" data-hz="4000">4000 Hz</button>
                 <button class="seg-btn" data-hz="8000">8000 Hz</button>
+              </div>
+            </div>
+
+            <div class="card poll-card hidden" id="mouse-perf-card">
+              <div class="card-head">
+                <div>
+                  <h2>Mouse Performance</h2>
+                  <p class="hint">Configure DPI stages, X/Y sensitivity, and angle snapping</p>
+                </div>
+                <span class="pill accent" id="dpi-current">800 DPI</span>
+              </div>
+              <div class="control-list">
+                <div class="control-row">
+                  <label>DPI Stage</label>
+                  <div class="segmented compact" id="dpi-stages">
+                    <button class="seg-btn active" data-stage="0" type="button">1</button>
+                    <button class="seg-btn" data-stage="1" type="button">2</button>
+                    <button class="seg-btn" data-stage="2" type="button">3</button>
+                    <button class="seg-btn" data-stage="3" type="button">4</button>
+                    <button class="seg-btn" data-stage="4" type="button">5</button>
+                  </div>
+                </div>
+                <div class="control-row">
+                  <label for="dpi-x-slider">X DPI</label>
+                  <div class="slider-field">
+                    <input type="range" id="dpi-x-slider" min="100" max="26000" step="50" value="800" />
+                    <output id="dpi-x-value">800</output>
+                  </div>
+                </div>
+                <div class="control-row">
+                  <label for="dpi-y-slider">Y DPI</label>
+                  <div class="slider-field">
+                    <input type="range" id="dpi-y-slider" min="100" max="26000" step="50" value="800" />
+                    <output id="dpi-y-value">800</output>
+                  </div>
+                </div>
+                <div class="control-row">
+                  <label>Angle Snapping</label>
+                  <label class="toggle-switch">
+                    <span class="toggle-label" id="anglesnap-label">Off</span>
+                    <input type="checkbox" id="anglesnap-checkbox" />
+                    <span class="toggle-track"></span>
+                  </label>
+                </div>
               </div>
             </div>
 

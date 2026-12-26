@@ -158,20 +158,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
     if engine_enabled {
-        let mut bragi_entries: Vec<&'static DeviceEntry> = attached
-            .iter()
-            .copied()
-            .filter(|e| e.protocol == ckb_devices::Protocol::Bragi)
-            .collect();
-        if bragi_entries.is_empty() {
+        let mut device_entries: Vec<&'static DeviceEntry> = attached.clone();
+        if device_entries.is_empty() {
             if let Some(k100) = find(0x1b1c, 0x1bc5) {
-                bragi_entries.push(k100);
+                device_entries.push(k100);
             }
         }
-        // Put devices with a compiled-in keymap first so they become primary.
-        bragi_entries.sort_by_key(|e| if e.keymap.is_some() { 0 } else { 1 });
+        // Prefer Bragi devices with a compiled-in keymap as primary.
+        device_entries.sort_by_key(|e| {
+            (
+                if e.protocol == ckb_devices::Protocol::Bragi {
+                    0
+                } else {
+                    1
+                },
+                if e.keymap.is_some() { 0 } else { 1 },
+            )
+        });
 
-        for (idx, entry) in bragi_entries.into_iter().enumerate() {
+        for (idx, entry) in device_entries.into_iter().enumerate() {
             let id = format!("{:04x}:{:04x}", entry.vid, entry.pid);
             let km = ckb_devices::keymap_for(entry.vid, entry.pid);
             if let Some(json) = km.and_then(|k| serde_json::to_string(k).ok()) {
@@ -186,7 +191,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 });
                 let handle =
-                    ckb_rust_daemon::engine::spawn_with_input(entry.vid, entry.pid, Some(on_input));
+                    ckb_rust_daemon::engine::spawn_for_entry(entry, Some(on_input));
                 let input_router = Arc::new(InputRouter::new(
                     handle.clone(),
                     km,
@@ -233,7 +238,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 engines
                     .lock()
                     .unwrap()
-                    .insert(id, ckb_rust_daemon::engine::spawn(entry.vid, entry.pid));
+                    .insert(id, ckb_rust_daemon::engine::spawn_for_entry(entry, None));
             }
         }
         // Restore last active effect/brightness so software mode, wheel ring,
@@ -360,17 +365,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(|e| format!("{:04x}:{:04x}", e.vid, e.pid))
                     .collect();
 
-                // Attach newly plugged-in Bragi devices.
+                // Attach newly plugged-in supported devices (Bragi, NXP, Legacy).
                 for entry in &current {
-                    if entry.protocol != ckb_devices::Protocol::Bragi {
-                        continue;
-                    }
                     let id = format!("{:04x}:{:04x}", entry.vid, entry.pid);
                     let already_present = engines_hp.lock().is_ok_and(|m| m.contains_key(&id));
                     if !already_present {
                         let km_json = ckb_devices::keymap_for(entry.vid, entry.pid)
                             .and_then(|k| serde_json::to_string(k).ok());
-                        let handle = ckb_rust_daemon::engine::spawn(entry.vid, entry.pid);
+                        let handle = ckb_rust_daemon::engine::spawn_for_entry(entry, None);
                         if let Ok(mut map) = engines_hp.lock() {
                             map.insert(id.clone(), handle);
                         }
@@ -379,7 +381,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 km.insert(id.clone(), json);
                             }
                         }
-                        println!("hotplug: attached {id} ({})", entry.name);
+                        println!("hotplug: attached {id} ({}) [{:?}]", entry.name, entry.protocol);
                     }
                 }
 

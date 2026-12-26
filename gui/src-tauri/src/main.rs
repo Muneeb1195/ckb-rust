@@ -63,6 +63,12 @@ trait Daemon {
     async fn battery_status(&self) -> zbus::Result<(u8, u8)>;
     async fn get_win_lock(&self) -> zbus::Result<bool>;
     async fn set_win_lock(&self, locked: bool) -> zbus::Result<()>;
+    async fn get_sync_all(&self) -> zbus::Result<bool>;
+    async fn set_sync_all(&self, enabled: bool) -> zbus::Result<()>;
+    async fn get_dpi(&self) -> zbus::Result<(u8, u16, u16)>;
+    async fn set_dpi(&self, stage: u8, x: u16, y: u16) -> zbus::Result<()>;
+    async fn get_angle_snap(&self) -> zbus::Result<bool>;
+    async fn set_angle_snap(&self, enabled: bool) -> zbus::Result<()>;
     async fn get_keymap(&self) -> zbus::Result<String>;
     async fn get_bindings(&self) -> zbus::Result<String>;
     async fn set_binding(&self, key_id: &str, action_json: &str) -> zbus::Result<()>;
@@ -401,6 +407,71 @@ async fn set_win_lock(state: tauri::State<'_, BusState>, locked: bool) -> Result
 }
 
 #[tauri::command]
+async fn get_sync_all(state: tauri::State<'_, BusState>) -> Result<bool, String> {
+    state
+        .proxy()
+        .await?
+        .get_sync_all()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_sync_all(state: tauri::State<'_, BusState>, enabled: bool) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_sync_all(enabled)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_dpi(state: tauri::State<'_, BusState>) -> Result<(u8, u16, u16), String> {
+    state
+        .proxy()
+        .await?
+        .get_dpi()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_dpi(
+    state: tauri::State<'_, BusState>,
+    stage: u8,
+    x: u16,
+    y: u16,
+) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_dpi(stage, x, y)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_angle_snap(state: tauri::State<'_, BusState>) -> Result<bool, String> {
+    state
+        .proxy()
+        .await?
+        .get_angle_snap()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_angle_snap(state: tauri::State<'_, BusState>, enabled: bool) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_angle_snap(enabled)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn keymap(state: tauri::State<'_, BusState>) -> Result<String, String> {
     state
         .proxy()
@@ -657,6 +728,12 @@ fn main() {
             battery_status,
             get_win_lock,
             set_win_lock,
+            get_sync_all,
+            set_sync_all,
+            get_dpi,
+            set_dpi,
+            get_angle_snap,
+            set_angle_snap,
             keymap,
             get_bindings,
             set_binding,

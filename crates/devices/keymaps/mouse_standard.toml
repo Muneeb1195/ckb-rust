@@ -1,0 +1,114 @@
+name = "mouse"
+width = 6.0
+height = 8.0
+leds = 12
+
+[[keys]]
+id = "front"
+label = ""
+led = 0
+x = 1.0
+y = 0.0
+w = 4.0
+h = 0.45
+zone = "edge"
+
+[[keys]]
+id = "left"
+label = "LMB"
+led = 1
+x = 0.8
+y = 0.65
+w = 1.9
+h = 2.6
+zone = "main"
+
+[[keys]]
+id = "right"
+label = "RMB"
+led = 2
+x = 3.3
+y = 0.65
+w = 1.9
+h = 2.6
+zone = "main"
+
+[[keys]]
+id = "wheel"
+label = "SCR"
+led = 3
+x = 2.75
+y = 1.1
+w = 0.5
+h = 1.4
+zone = "wheel"
+
+[[keys]]
+id = "dpiup"
+label = "DPI+"
+led = 4
+x = 2.6
+y = 2.75
+w = 0.8
+h = 0.6
+zone = "dpi"
+
+[[keys]]
+id = "dpidn"
+label = "DPI−"
+led = 5
+x = 2.6
+y = 3.5
+w = 0.8
+h = 0.6
+zone = "dpi"
+
+[[keys]]
+id = "side1"
+label = "FWD"
+led = 6
+x = 0.1
+y = 2.4
+w = 0.55
+h = 1.2
+zone = "side"
+
+[[keys]]
+id = "side2"
+label = "BACK"
+led = 7
+x = 0.1
+y = 3.75
+w = 0.55
+h = 1.2
+zone = "side"
+
+[[keys]]
+id = "sniper"
+label = "SNP"
+led = 8
+x = 0.1
+y = 5.1
+w = 0.55
+h = 1.0
+zone = "side"
+
+[[keys]]
+id = "logo"
+label = "LOGO"
+led = 9
+x = 1.8
+y = 4.75
+w = 2.4
+h = 1.8
+zone = "logo"
+
+[[keys]]
+id = "rear"
+label = ""
+led = 10
+x = 1.0
+y = 7.3
+w = 4.0
+h = 0.45
+zone = "edge"

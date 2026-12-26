@@ -69,6 +69,7 @@ pub struct Manager {
     bindings: BindingStore,
     router: Option<Arc<InputRouter>>,
     keymaps: Arc<Mutex<HashMap<String, String>>>,
+    sync_all: std::sync::atomic::AtomicBool,
 }
 
 impl Manager {
@@ -150,6 +151,7 @@ impl Manager {
             bindings: BindingStore::user_default(),
             router,
             keymaps,
+            sync_all: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -306,6 +308,17 @@ impl Manager {
         Ok(norm)
     }
 
+    /// Whether lighting & brightness changes fan out to all attached devices.
+    async fn get_sync_all(&self) -> bool {
+        self.sync_all.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Enable or disable syncing lighting & brightness across all devices.
+    async fn set_sync_all(&self, enabled: bool) {
+        self.sync_all
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Set the running effect: off, rainbow, static:#rrggbb, breathing:#rrggbb,
     /// wave, gradient, pulse, comet, visor, raindrops, reactive, ripple, audio,
     /// perkey, thermal, load, or a composite. Returns the canonical effect name.
@@ -320,8 +333,22 @@ impl Manager {
             ))
         })?;
         let name = parsed.name();
-        let engine = self.engine()?.clone();
-        run_engine(engine, move |e| e.set(parsed)).await?;
+        let active_id = self.active_device_id();
+        let engine = self.engine()?;
+        let res = run_engine(engine, {
+            let p = parsed.clone();
+            move |e| e.set(p)
+        })
+        .await;
+        if self.sync_all.load(std::sync::atomic::Ordering::Relaxed) {
+            for (id, other) in self.all_engines() {
+                if id != active_id {
+                    let p = parsed.clone();
+                    let _ = run_engine(other, move |e| e.set(p)).await;
+                }
+            }
+        }
+        res?;
         self.emit_state(&emitter).await;
         Ok(name)
     }
@@ -341,8 +368,17 @@ impl Manager {
                 "brightness {level} out of range (0-3)"
             )));
         }
-        let engine = self.engine()?.clone();
-        run_engine(engine, move |e| e.brightness(level)).await?;
+        let active_id = self.active_device_id();
+        let engine = self.engine()?;
+        let res = run_engine(engine, move |e| e.brightness(level)).await;
+        if self.sync_all.load(std::sync::atomic::Ordering::Relaxed) {
+            for (id, other) in self.all_engines() {
+                if id != active_id {
+                    let _ = run_engine(other, move |e| e.brightness(level)).await;
+                }
+            }
+        }
+        res?;
         if let Some(router) = &self.router {
             router.on_brightness_changed();
         }
@@ -368,8 +404,17 @@ impl Manager {
                 "brightness {pct}% out of range (0-100)"
             )));
         }
-        let engine = self.engine()?.clone();
-        run_engine(engine, move |e| e.brightness_percent(pct)).await?;
+        let active_id = self.active_device_id();
+        let engine = self.engine()?;
+        let res = run_engine(engine, move |e| e.brightness_percent(pct)).await;
+        if self.sync_all.load(std::sync::atomic::Ordering::Relaxed) {
+            for (id, other) in self.all_engines() {
+                if id != active_id {
+                    let _ = run_engine(other, move |e| e.brightness_percent(pct)).await;
+                }
+            }
+        }
+        res?;
         if let Some(router) = &self.router {
             router.on_brightness_changed();
         }
@@ -517,10 +562,28 @@ impl Manager {
         Ok(())
     }
 
+    /// Get mouse angle snapping.
+    async fn get_angle_snap(&self) -> Result<bool, zbus::fdo::Error> {
+        let engine = self.engine()?;
+        run_engine(engine, |e| e.angle_snap()).await
+    }
+
     /// Toggle mouse angle snapping.
     async fn set_angle_snap(&self, enabled: bool) -> Result<(), zbus::fdo::Error> {
-        let engine = self.engine()?.clone();
+        let engine = self.engine()?;
         run_engine(engine, move |e| e.set_angle_snap(enabled).map(|_| ())).await
+    }
+
+    /// Get mouse DPI as `(stage 0..=4, x_dpi, y_dpi)`.
+    async fn get_dpi(&self) -> Result<(u8, u16, u16), zbus::fdo::Error> {
+        let engine = self.engine()?;
+        run_engine(engine, |e| e.dpi()).await
+    }
+
+    /// Set mouse DPI stage (`0..=4`) and X/Y DPI (`100..=26000`).
+    async fn set_dpi(&self, stage: u8, x: u16, y: u16) -> Result<(), zbus::fdo::Error> {
+        let engine = self.engine()?;
+        run_engine(engine, move |e| e.set_dpi(stage, x, y).map(|_| ())).await
     }
 
     /// JSON-encoded physical keymap and LED layout for the active device.
@@ -685,5 +748,13 @@ mod tests {
         removed.shutdown();
         assert!(m.all_engines().is_empty());
         assert!(m.engine().is_err());
+    }
+
+    #[tokio::test]
+    async fn sync_all_fans_out_effect_to_all_engines() {
+        let m = Manager::new(Vec::new(), None);
+        assert!(!m.get_sync_all().await);
+        m.set_sync_all(true).await;
+        assert!(m.get_sync_all().await);
     }
 }

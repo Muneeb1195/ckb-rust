@@ -21,6 +21,33 @@ impl<T: Transport> NxpDevice<T> {
         &self.transport
     }
 
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
+    /// Switch NXP device between software (`true`) and hardware (`false`) lighting mode.
+    pub fn set_lighting_mode(&mut self, software: bool) -> Result<(), TransportError> {
+        let pkt = nxp::set(nxp::field::LIGHTING, &[if software { 0x02 } else { 0x01 }]);
+        self.transport.send(&pkt)?;
+        let _ = self.transport.recv(nxp::PACKET_SIZE)?;
+        Ok(())
+    }
+
+    /// Read `(app_ver, bld_ver, poll_rate_index)` from an NXP device.
+    pub fn read_identity(&mut self) -> Result<(u32, u32, u8), TransportError> {
+        let pkt = nxp::get(nxp::field::IDENT, &[]);
+        self.transport.send(&pkt)?;
+        let resp = self.transport.recv(nxp::PACKET_SIZE)?;
+        if resp.len() >= 14 {
+            let app = u32::from(u16::from_le_bytes([resp[8], resp[9]]));
+            let bld = u32::from(u16::from_le_bytes([resp[10], resp[11]]));
+            let poll = resp[13];
+            Ok((app, bld, poll))
+        } else {
+            Ok((0, 0, 0))
+        }
+    }
+
     /// Stream an RGB frame across the three NXP color channels and commit each
     /// channel with `FIELD_KB_COLOR`.
     pub fn write_rgb(&mut self, colors: &[[u8; 3]]) -> Result<(), TransportError> {

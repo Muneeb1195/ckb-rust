@@ -26,6 +26,10 @@ trait Daemon {
     async fn battery_status(&self) -> zbus::Result<(u8, u8)>;
     async fn get_win_lock(&self) -> zbus::Result<bool>;
     async fn set_win_lock(&self, locked: bool) -> zbus::Result<()>;
+    async fn get_dpi(&self) -> zbus::Result<(u8, u16, u16)>;
+    async fn set_dpi(&self, stage: u8, x: u16, y: u16) -> zbus::Result<()>;
+    async fn get_angle_snap(&self) -> zbus::Result<bool>;
+    async fn set_angle_snap(&self, enabled: bool) -> zbus::Result<()>;
     async fn get_keymap(&self) -> zbus::Result<String>;
     async fn get_bindings(&self) -> zbus::Result<String>;
     async fn set_binding(&self, key_id: &str, action_json: &str) -> zbus::Result<()>;
@@ -58,6 +62,8 @@ commands:
                                or a composite like 'rainbow@100,static:#ff0000@100~add|@wasd'
   brightness [0-3|0%-100%]     set or print hardware brightness
   winlock [on|off]             get or set Win-Lock state
+  dpi [stage] [x] [y]          get or set mouse DPI (stage 1-5, x/y 100-26000)
+  anglesnap [on|off]           get or set mouse angle snapping
   wheel [mode]                 set Control Wheel mode (volume|brightness|scroll|track|zoom)
   bindings                     print saved key bindings JSON
   bind <key> <action>          bind key (clear|disable|cycle-profile|profile:<n>|key:<code>)
@@ -221,6 +227,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None => println!("{}", if proxy.get_win_lock().await? { "on" } else { "off" }),
                 _ => {
                     eprintln!("usage: ckb-rust winlock [on|off]");
+                    std::process::exit(2);
+                }
+            }
+        }
+        "dpi" => {
+            let proxy = connect().await?;
+            match (args.get(1), args.get(2), args.get(3)) {
+                (None, _, _) => {
+                    let (stage, x, y) = proxy.get_dpi().await?;
+                    println!("stage {}  {}x{} DPI", stage + 1, x, y);
+                }
+                (Some(s), Some(x_str), y_opt) => {
+                    let stage_1: u8 = s.parse().map_err(|_| "stage must be 1-5")?;
+                    let stage = stage_1.saturating_sub(1);
+                    let x: u16 = x_str.parse().map_err(|_| "x DPI must be 100-26000")?;
+                    let y: u16 = match y_opt {
+                        Some(ys) => ys.parse().map_err(|_| "y DPI must be 100-26000")?,
+                        None => x,
+                    };
+                    proxy.set_dpi(stage, x, y).await?;
+                    println!("stage {}  {}x{} DPI", stage + 1, x, y);
+                }
+                _ => {
+                    eprintln!("usage: ckb-rust dpi [stage 1-5] [x] [y]");
+                    std::process::exit(2);
+                }
+            }
+        }
+        "anglesnap" => {
+            let proxy = connect().await?;
+            match args.get(1).map(String::as_str) {
+                Some("on") | Some("1") | Some("true") => {
+                    proxy.set_angle_snap(true).await?;
+                    println!("on");
+                }
+                Some("off") | Some("0") | Some("false") => {
+                    proxy.set_angle_snap(false).await?;
+                    println!("off");
+                }
+                None => println!("{}", if proxy.get_angle_snap().await? { "on" } else { "off" }),
+                _ => {
+                    eprintln!("usage: ckb-rust anglesnap [on|off]");
                     std::process::exit(2);
                 }
             }
