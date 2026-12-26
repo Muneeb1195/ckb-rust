@@ -35,7 +35,7 @@ package() {
   cd "$startdir/../.."
   install -Dm755 target/release/ckb-rust-daemon "$pkgdir/usr/bin/ckb-rust-daemon"
   install -Dm755 target/release/ckb-rust "$pkgdir/usr/bin/ckb-rust"
-  install -Dm755 gui/src-tauri/target/release/ckb-rust-gui "$pkgdir/usr/bin/ckb-rust-gui"
+  install -Dm755 target/release/ckb-rust-gui "$pkgdir/usr/bin/ckb-rust-gui"
 
   install -Dm644 packaging/ckb-rust.desktop "$pkgdir/usr/share/applications/ckb-rust.desktop"
   install -Dm644 packaging/dbus/org.ckb.Rust.Daemon.conf "$pkgdir/usr/share/dbus-1/system.d/org.ckb.Rust.Daemon.conf"
