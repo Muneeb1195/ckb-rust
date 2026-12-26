@@ -49,13 +49,56 @@ pub type MenuItem = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 type Pixmap = (i32, i32, Vec<u8>);
 type ToolTip = (String, Vec<Pixmap>, String, String);
 
+/// Format an effect spec string into a concise human-readable label for the tray tooltip.
+fn format_effect_label(spec: &str) -> String {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() || trimmed == "off" {
+        return "Hardware mode".to_string();
+    }
+    if let Some(rest) = trimmed.strip_prefix("perkey:") {
+        let count = rest.split(';').filter(|s| !s.is_empty()).count();
+        return format!("Per-Key ({count} keys)");
+    }
+    if trimmed.contains(',') {
+        let count = trimmed.split(',').filter(|s| !s.is_empty()).count();
+        return format!("Composite ({count} layers)");
+    }
+    let head = trimmed.split(':').next().unwrap_or(trimmed).to_ascii_lowercase();
+    match head.as_str() {
+        "static" | "solid" => "Solid".into(),
+        "rainbow" => "Rainbow".into(),
+        "breathing" => "Breathing".into(),
+        "wave" => "Wave".into(),
+        "gradient" => "Gradient".into(),
+        "pulse" => "Pulse".into(),
+        "comet" => "Comet".into(),
+        "visor" => "Visor".into(),
+        "raindrops" => "Raindrops".into(),
+        "reactive" => "Reactive".into(),
+        "ripple" => "Ripple".into(),
+        "audio" => "Audio".into(),
+        "screen" => "Screen".into(),
+        "thermal" => "Thermal".into(),
+        "load" => "CPU Load".into(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => "Custom".into(),
+            }
+        }
+    }
+}
+
 /// Cached snapshot of the remote daemon state so sync D-Bus properties
 /// (`tool_tip`, `get_layout`) never block.
 #[derive(Debug, Clone)]
 struct RemoteCache {
     device_name: String,
     current_effect: String,
+    active_profile: Option<String>,
     brightness_level: u8,
+    brightness_pct: u8,
     profile_names: Vec<String>,
     connected: bool,
 }
@@ -65,7 +108,9 @@ impl Default for RemoteCache {
         Self {
             device_name: "ckb-rust".into(),
             current_effect: "off".into(),
+            active_profile: None,
             brightness_level: 3,
+            brightness_pct: 100,
             profile_names: Vec::new(),
             connected: false,
         }
@@ -164,14 +209,22 @@ impl TrayState {
             TrayBackend::Local {
                 device_name,
                 engine,
-                ..
+                profiles,
             } => {
-                let mode = match engine.as_ref().map(EngineHandle::current) {
-                    Some(eff) if !eff.is_empty() && eff != "off" => eff,
-                    Some(_) => "Hardware mode".to_string(),
-                    None => "Engine inactive".to_string(),
+                let Some(eng) = engine.as_ref() else {
+                    return format!("{device_name} — Engine inactive");
                 };
-                format!("{device_name} — {mode}")
+                let eff = eng.current();
+                if eff.is_empty() || eff == "off" {
+                    return format!("{device_name} — Hardware mode");
+                }
+                let summary = profiles
+                    .load()
+                    .ok()
+                    .and_then(|list| list.into_iter().find(|p| p.effect == eff).map(|p| p.name))
+                    .unwrap_or_else(|| format_effect_label(&eff));
+                let pct = eng.current_brightness_percent();
+                format!("{device_name} — {summary} · {pct}%")
             }
             TrayBackend::Remote { cache, .. } => {
                 let Ok(c) = cache.lock() else {
@@ -180,12 +233,14 @@ impl TrayState {
                 if !c.connected {
                     return "ckb-rust — Daemon offline".to_string();
                 }
-                let mode = if !c.current_effect.is_empty() && c.current_effect != "off" {
-                    c.current_effect.as_str()
-                } else {
-                    "Hardware mode"
-                };
-                format!("{} — {mode}", c.device_name)
+                if c.current_effect.is_empty() || c.current_effect == "off" {
+                    return format!("{} — Hardware mode", c.device_name);
+                }
+                let summary = c
+                    .active_profile
+                    .clone()
+                    .unwrap_or_else(|| format_effect_label(&c.current_effect));
+                format!("{} — {summary} · {}%", c.device_name, c.brightness_pct)
             }
         }
     }
@@ -241,10 +296,15 @@ impl TrayState {
             .await
             .unwrap_or(100);
         let level = crate::engine::percent_to_level(pct);
-        let profiles = proxy
+        let profiles_raw = proxy
             .call::<_, _, Vec<(String, String, u8)>>("ListProfiles", &())
             .await
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let active_profile = profiles_raw
+            .iter()
+            .find(|(_, eff, _)| eff == &effect)
+            .map(|(name, _, _)| name.clone());
+        let profiles = profiles_raw
             .into_iter()
             .map(|(name, _, _)| name)
             .collect::<Vec<_>>();
@@ -252,7 +312,9 @@ impl TrayState {
         if let Ok(mut c) = cache.lock() {
             c.device_name = device_name;
             c.current_effect = effect;
+            c.active_profile = active_profile;
             c.brightness_level = level;
+            c.brightness_pct = pct;
             c.profile_names = profiles.clone();
             c.connected = true;
         }
@@ -1020,18 +1082,34 @@ pub async fn run_tray_only() -> Result<(), Box<dyn std::error::Error>> {
     }
     tokio::spawn(watch_watcher(session.clone(), TRAY_BUS_NAME.to_string()));
 
-    // Watch `StateChanged` to refresh cache + sync PipeWire volume/mute state.
+    // Watch `StateChanged` to refresh cache, tooltip, and PipeWire volume/mute state.
     let state_ev = state.clone();
     let rt_ev = rt.clone();
+    let session_ev = session.clone();
     tokio::spawn(async move {
         loop {
             if let Ok(conn_ev) = connect_daemon_bus().await {
                 if let Ok(proxy) = daemon_proxy(&conn_ev).await {
                     if let Ok(mut stream) = proxy.receive_signal("StateChanged").await {
                         state_ev.sync_remote().await;
+                        if let Ok(iface) = session_ev
+                            .object_server()
+                            .interface::<_, StatusNotifierItem>(SNI_PATH)
+                            .await
+                        {
+                            let _ = StatusNotifierItem::new_tool_tip(iface.signal_emitter()).await;
+                        }
                         push_volume_if_available(&conn_ev, &rt_ev);
                         while crate::config::next_stream_item(&mut stream).await.is_some() {
                             state_ev.sync_remote().await;
+                            if let Ok(iface) = session_ev
+                                .object_server()
+                                .interface::<_, StatusNotifierItem>(SNI_PATH)
+                                .await
+                            {
+                                let _ =
+                                    StatusNotifierItem::new_tool_tip(iface.signal_emitter()).await;
+                            }
                             push_volume_if_available(&conn_ev, &rt_ev);
                         }
                     }
@@ -1177,5 +1255,23 @@ UNRELATED=ignored=value
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn format_effect_label_summarizes_perkey_and_effects() {
+        assert_eq!(format_effect_label("off"), "Hardware mode");
+        assert_eq!(format_effect_label(""), "Hardware mode");
+        assert_eq!(
+            format_effect_label("perkey:0=#ffffff;1=#ff0000;w=#00ff00"),
+            "Per-Key (3 keys)"
+        );
+        assert_eq!(
+            format_effect_label("rainbow@100,static:#ff0000@100~add|@wasd"),
+            "Composite (2 layers)"
+        );
+        assert_eq!(format_effect_label("rainbow:0.2"), "Rainbow");
+        assert_eq!(format_effect_label("static:#ff0000"), "Solid");
+        assert_eq!(format_effect_label("ripple:#000000-#ffffff:1.5"), "Ripple");
+        assert_eq!(format_effect_label("load"), "CPU Load");
     }
 }
