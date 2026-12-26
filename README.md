@@ -22,11 +22,31 @@ Device tables and protocol codecs (Bragi, NXP, legacy) are ported from
   live 8-LED ring gauge synced to volume, keyboard brightness, or screen
   brightness.
 - **Hardware Controls:** Proper Win-Lock with dedicated indicator LED, polling
-  rate (`125–8000 Hz`), wireless battery status, fine brightness (`0–100%`), and
-  saved profiles with `.ckb` import.
+  rate (`125–8000 Hz`), wireless battery status, fine brightness (`0–100%`),
+  mouse DPI stages (`0–4`, `100–26000 DPI`), and angle snapping.
+- **Profiles & Automation:** Saved profiles with `.ckb` and JSON
+  export/import, **app-aware auto-profile switching** (`/proc/<pid>/comm` —
+  works across KDE Wayland, GNOME, Hyprland, Sway, and X11), and multi-device
+  **Sync All** lighting.
 - **System Daemon + User Tray:** Runs as a root system service before the login
   screen so keyboards initialize cleanly with no `usbhid` lockscreen freeze or
-  `/dev/uinput` permission races.
+  `/dev/uinput` permission races. Includes dynamic USB hotplug detection and
+  `systemd-logind` suspend/resume recovery.
+
+## Hardware Compatibility Matrix
+
+Device tables (130+ Corsair VID:PIDs) and protocol codecs are ported from
+[ckb-next].
+
+| Protocol | Live Engine | Keymaps / Layouts | Verification |
+| --- | --- | --- | --- |
+| **Bragi** | Yes (lighting, polling rate, battery, DPI, angle snap, input grab) | `k100` (ANSI), `k100_iso` (ISO), `mouse_standard` | Verified on **Corsair K100 RGB Optical-Mechanical (`1b1c:1bc5`)** |
+| **NXP v2** | Yes (`spawn_nxp` worker) | Fallback layout | Needs community hardware testing |
+| **Legacy** | Yes (`spawn_legacy` worker) | Fallback layout | Needs community hardware testing |
+
+To add a dedicated keymap for another device, add a TOML file under
+`crates/devices/keymaps/` and reference it from `crates/devices/devices.toml`
+(or open an issue with your `lsusb` VID:PID).
 
 ## Layout
 
@@ -37,7 +57,7 @@ crates/
   cli/       # 'ckb-rust' command line client
 gui/         # on-demand Tauri 2 app + minimalist obsidian UI
 tools/       # port_devices.py: regenerate tables from a ckb-next checkout
-packaging/   # systemd units, D-Bus policy, udev rules, desktop file, installer
+packaging/   # systemd units, D-Bus policy, desktop file, installer/uninstaller, Arch PKGBUILD
 docs/        # design notes
 ```
 
@@ -54,6 +74,23 @@ cargo build --release --manifest-path gui/src-tauri/Cargo.toml
 sudo ./packaging/install-system.sh
 ```
 
+### Arch / CachyOS
+
+```sh
+cd packaging/arch
+makepkg -si
+```
+
+### Uninstall
+
+```sh
+# Keep saved profiles and state in /var/lib/ckb-rust/
+sudo ./packaging/uninstall-system.sh
+
+# Remove everything including /var/lib/ckb-rust/
+sudo ./packaging/uninstall-system.sh --purge
+```
+
 ## CLI Usage
 
 ```sh
@@ -64,8 +101,9 @@ ckb-rust effect 'rainbow@100,static:#ff0000@100~add|@wasd'
 ckb-rust brightness 75%             # 0-3 or 0%-100%
 ckb-rust winlock on|off
 ckb-rust wheel volume|brightness|scroll|track|zoom
-ckb-rust profile save Work
-ckb-rust profile apply Work
+ckb-rust dpi 0 1600 1600            # mouse DPI stage (0-4) X Y
+ckb-rust anglesnap on|off           # mouse angle snapping
+ckb-rust profile list|save|apply|delete Work
 ckb-rust effect off                 # return to hardware mode
 ```
 

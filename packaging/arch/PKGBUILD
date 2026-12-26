@@ -1,0 +1,51 @@
+# Maintainer: ckb-rust contributors
+pkgname=ckb-rust
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Native Rust Linux driver, D-Bus daemon, CLI, and Tauri GUI for Corsair keyboards and mice'
+arch=('x86_64' 'aarch64')
+url='https://github.com/ckb-next/ckb-next'
+license=('GPL-2.0-or-later')
+depends=('dbus' 'gtk3' 'webkit2gtk-4.1' 'libusb')
+optdepends=(
+  'pipewire: Audio spectrum visualizer and Screen Ambilight'
+  'gstreamer: Wayland Screen Ambilight capture'
+  'ffmpeg: X11 Screen Ambilight capture'
+)
+makedepends=('cargo' 'pkgconf')
+install='ckb-rust.install'
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/../.."
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --release --locked --workspace
+  cargo build --release --locked --manifest-path gui/src-tauri/Cargo.toml
+}
+
+check() {
+  cd "$startdir/../.."
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --workspace --locked
+}
+
+package() {
+  cd "$startdir/../.."
+  install -Dm755 target/release/ckb-rust-daemon "$pkgdir/usr/bin/ckb-rust-daemon"
+  install -Dm755 target/release/ckb-rust "$pkgdir/usr/bin/ckb-rust"
+  install -Dm755 gui/src-tauri/target/release/ckb-rust-gui "$pkgdir/usr/bin/ckb-rust-gui"
+
+  install -Dm644 packaging/ckb-rust.desktop "$pkgdir/usr/share/applications/ckb-rust.desktop"
+  install -Dm644 packaging/dbus/org.ckb.Rust.Daemon.conf "$pkgdir/usr/share/dbus-1/system.d/org.ckb.Rust.Daemon.conf"
+
+  install -d "$pkgdir/usr/lib/systemd/system" "$pkgdir/usr/lib/systemd/user"
+  sed 's|/usr/local/bin/|/usr/bin/|g' packaging/systemd/ckb-rust-daemon-system.service \
+    > "$pkgdir/usr/lib/systemd/system/ckb-rust-daemon.service"
+  chmod 644 "$pkgdir/usr/lib/systemd/system/ckb-rust-daemon.service"
+
+  sed 's|/usr/local/bin/|/usr/bin/|g' packaging/systemd/ckb-rust-tray.service \
+    > "$pkgdir/usr/lib/systemd/user/ckb-rust-tray.service"
+  chmod 644 "$pkgdir/usr/lib/systemd/user/ckb-rust-tray.service"
+}

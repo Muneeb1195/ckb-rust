@@ -1,0 +1,10 @@
+post_install() {
+  echo ":: Enable and start the ckb-rust system daemon:"
+  echo "     sudo systemctl enable --now ckb-rust-daemon.service"
+  echo ":: Enable and start the desktop tray helper (as your user):"
+  echo "     systemctl --user enable --now ckb-rust-tray.service"
+}
+
+post_upgrade() {
+  post_install
+}
