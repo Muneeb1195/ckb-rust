@@ -174,6 +174,56 @@ pub(crate) fn configure_user_audio_env(cmd: &mut Command) {
     }
 }
 
+/// Configure audio + desktop session env (`DBUS_SESSION_BUS_ADDRESS`,
+/// `WAYLAND_DISPLAY`, `DISPLAY`) when running as root in `--system` mode.
+pub(crate) fn configure_user_session_env(cmd: &mut Command) {
+    configure_user_audio_env(cmd);
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    if let Some(uid) = find_pipewire_runtime_uid() {
+        let runtime = format!("/run/user/{uid}");
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
+            && std::path::Path::new(&runtime).join("bus").exists()
+        {
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={runtime}/bus"));
+        }
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            if let Ok(entries) = std::fs::read_dir(&runtime) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("wayland-") && !name.ends_with(".lock") {
+                        cmd.env("WAYLAND_DISPLAY", name);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if std::env::var_os("DISPLAY").is_none() {
+        if let Some(display) = find_x11_display() {
+            cmd.env("DISPLAY", display);
+        }
+    }
+}
+
+/// Return the first active X11 display string (e.g. `":0"`) if present.
+pub(crate) fn find_x11_display() -> Option<String> {
+    if std::path::Path::new("/tmp/.X11-unix/X0").exists() {
+        return Some(":0".to_string());
+    }
+    let entries = std::fs::read_dir("/tmp/.X11-unix").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(num) = name.strip_prefix('X') {
+            if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) {
+                return Some(format!(":{num}"));
+            }
+        }
+    }
+    None
+}
+
 fn spawn_pw_cat() -> Option<Child> {
     let mut pw = Command::new("pw-cat");
     pw.args([

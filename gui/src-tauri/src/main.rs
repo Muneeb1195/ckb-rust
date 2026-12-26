@@ -85,6 +85,8 @@ trait Daemon {
     async fn delete_profile(&self, name: &str) -> zbus::Result<()>;
     async fn apply_profile(&self, name: &str) -> zbus::Result<String>;
     async fn import_ckb_profile(&self, name: &str, contents: &str) -> zbus::Result<String>;
+    async fn list_profile_rules(&self) -> zbus::Result<Vec<(String, String)>>;
+    async fn set_profile_app_match(&self, name: &str, pattern: &str) -> zbus::Result<()>;
 }
 
 async fn connect_daemon_bus() -> Result<zbus::Connection, String> {
@@ -548,6 +550,30 @@ async fn import_ckb_profile(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn list_profile_rules(state: tauri::State<'_, BusState>) -> Result<Vec<(String, String)>, String> {
+    state
+        .proxy()
+        .await?
+        .list_profile_rules()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_profile_app_match(
+    state: tauri::State<'_, BusState>,
+    name: String,
+    pattern: String,
+) -> Result<(), String> {
+    state
+        .proxy()
+        .await?
+        .set_profile_app_match(&name, &pattern)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StatePayload {
@@ -745,6 +771,8 @@ fn main() {
             delete_profile,
             apply_profile,
             import_ckb_profile,
+            list_profile_rules,
+            set_profile_app_match,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ckb GUI");

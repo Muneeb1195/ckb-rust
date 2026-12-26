@@ -1213,11 +1213,17 @@ function renderProfiles() {
           <div class="profile-body">
             <h3 class="profile-name">${escapeHtml(p.name)}</h3>
             <span class="profile-effect" title="${escapeHtml(p.effect)}">${escapeHtml(humanEffectSummary(p.effect))}</span>
+            <input class="profile-app-input" type="text" data-role="app-match" value="${escapeHtml(p.appMatch || "")}" placeholder="Auto-switch apps (e.g. cs2, code)" title="Comma-separated process names" />
           </div>
           <div class="profile-foot">
             <div class="brightness-dots" title="Brightness">${dots}<span>${BRIGHT_NAMES[level]}</span></div>
             <div class="profile-actions">
               <button class="btn primary sm" data-action="apply">Apply</button>
+              <button class="icon-btn" data-action="export" title="Export profile JSON" aria-label="Export profile JSON">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3v12M7 10l5 5 5-5M5 19h14" />
+                </svg>
+              </button>
               <button class="icon-btn danger" data-action="delete" title="Delete profile" aria-label="Delete profile">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5" />
@@ -1232,16 +1238,41 @@ function renderProfiles() {
 
 async function refreshProfiles() {
   try {
-    const list = await invoke("list_profiles");
+    const [list, rules] = await Promise.all([
+      invoke("list_profiles"),
+      invoke("list_profile_rules").catch(() => []),
+    ]);
+    const ruleMap = new Map(rules || []);
     state.profiles = (list || []).map((p) => ({
       name: p.name,
       effect: p.effect,
       brightness: Number(p.brightness),
+      appMatch: ruleMap.get(p.name) || "",
     }));
     renderProfiles();
   } catch (err) {
     setStatus("Daemon offline", "err");
   }
+}
+
+function exportProfile(profile) {
+  const payload = {
+    name: profile.name,
+    effect: profile.effect,
+    brightness: Number(profile.brightness),
+  };
+  if (profile.appMatch) payload.app_match = profile.appMatch;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const safe = (profile.name || "profile").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "") || "profile";
+  a.href = url;
+  a.download = `${safe}.ckb-rust.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  toast(`Exported “${profile.name}”`, "ok");
 }
 
 async function saveProfile() {
@@ -1928,14 +1959,29 @@ function bindEvents() {
     const file = ev.target.files?.[0];
     ev.target.value = "";
     if (!file) return;
-    const defaultName = file.name.replace(/\.(ckb|txt|ini)$/i, "").slice(0, 48) || "Imported";
-    const name = $("profile-name").value.trim() || defaultName;
+    const defaultName = file.name.replace(/\.(ckb-rust\.json|json|ckb|txt|ini)$/i, "").slice(0, 48) || "Imported";
+    const fallbackName = $("profile-name").value.trim() || defaultName;
     try {
       const contents = await file.text();
-      await invoke("import_ckb_profile", { name, contents });
-      $("profile-name").value = "";
-      await refreshProfiles();
-      toast(`Imported “${name}”`, "ok");
+      const trimmed = contents.trim();
+      if (file.name.toLowerCase().endsWith(".json") || trimmed.startsWith("{")) {
+        const data = JSON.parse(trimmed);
+        const name = ($("profile-name").value.trim() || data.name || defaultName).slice(0, 48);
+        const spec = String(data.effect || "off");
+        const brightness = Math.max(0, Math.min(3, Number(data.brightness ?? 3)));
+        await invoke("save_profile", { name, spec, brightness });
+        if (typeof data.app_match === "string" && data.app_match.trim()) {
+          await invoke("set_profile_app_match", { name, pattern: data.app_match.trim() });
+        }
+        $("profile-name").value = "";
+        await refreshProfiles();
+        toast(`Imported “${name}”`, "ok");
+      } else {
+        await invoke("import_ckb_profile", { name: fallbackName, contents });
+        $("profile-name").value = "";
+        await refreshProfiles();
+        toast(`Imported “${fallbackName}”`, "ok");
+      }
     } catch (err) {
       toast(String(err), "err");
     }
@@ -1951,7 +1997,30 @@ function bindEvents() {
     const profile = Number.isInteger(index) ? state.profiles[index] : null;
     if (!profile) return;
     if (btn.dataset.action === "apply") applyProfile(profile);
+    if (btn.dataset.action === "export") exportProfile(profile);
     if (btn.dataset.action === "delete") deleteProfile(profile);
+  });
+  $("profiles-list").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && ev.target.matches('[data-role="app-match"]')) {
+      ev.target.blur();
+    }
+  });
+  $("profiles-list").addEventListener("change", async (ev) => {
+    const input = ev.target.closest('[data-role="app-match"]');
+    if (!input) return;
+    const card = input.closest(".profile-card");
+    const index = Number(card?.dataset.index);
+    const profile = Number.isInteger(index) ? state.profiles[index] : null;
+    if (!profile) return;
+    const pattern = input.value.trim();
+    try {
+      await invoke("set_profile_app_match", { name: profile.name, pattern });
+      profile.appMatch = pattern;
+      toast(pattern ? `Auto-switch set for “${profile.name}”` : `Cleared auto-switch for “${profile.name}”`, "ok");
+    } catch (err) {
+      input.value = profile.appMatch || "";
+      toast(String(err), "err");
+    }
   });
 
   /* Device */

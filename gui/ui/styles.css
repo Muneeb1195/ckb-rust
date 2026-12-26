@@ -1351,6 +1351,28 @@ output {
   white-space: nowrap;
 }
 
+.profile-app-input {
+  margin-top: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 11px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.profile-app-input::placeholder {
+  color: var(--dim);
+}
+
+.profile-app-input:focus {
+  border-color: rgba(79, 140, 255, 0.55);
+  background: rgba(255, 255, 255, 0.05);
+}
+
 .profile-foot {
   display: flex;
   align-items: center;

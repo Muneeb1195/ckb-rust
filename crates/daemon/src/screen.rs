@@ -164,40 +164,42 @@ fn spawn_wayland_capture(node_id: u32) -> Option<Child> {
     let args: Vec<&str> = std::iter::once("-q")
         .chain(pipeline.split_whitespace())
         .collect();
-    Command::new("gst-launch-1.0")
-        .args(args)
+    let mut cmd = Command::new("gst-launch-1.0");
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
+        .stderr(Stdio::null());
+    crate::audio::configure_user_session_env(&mut cmd);
+    cmd.spawn().ok()
 }
 
 fn spawn_x11_capture() -> Option<Child> {
-    let display = std::env::var("DISPLAY").ok()?;
-    Command::new("ffmpeg")
-        .args([
-            "-loglevel",
-            "quiet",
-            "-f",
-            "x11grab",
-            "-framerate",
-            "15",
-            "-i",
-            &display,
-            "-vf",
-            "scale=16:6",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgb24",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let display = std::env::var("DISPLAY")
         .ok()
+        .or_else(crate::audio::find_x11_display)?;
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-loglevel",
+        "quiet",
+        "-f",
+        "x11grab",
+        "-framerate",
+        "15",
+        "-i",
+        &display,
+        "-vf",
+        "scale=16:6",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    crate::audio::configure_user_session_env(&mut cmd);
+    cmd.spawn().ok()
 }
 
 /// Shared live-updating `16x6` desktop color grid.

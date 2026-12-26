@@ -673,6 +673,27 @@ impl Manager {
         Ok(profile.effect)
     }
 
+    /// Return `(name, app_match)` pairs for all saved profiles.
+    async fn list_profile_rules(&self) -> Result<Vec<(String, String)>, zbus::fdo::Error> {
+        let profiles = self.profiles.load().map_err(zbus::fdo::Error::Failed)?;
+        Ok(profiles
+            .into_iter()
+            .map(|p| (p.name, p.app_match.unwrap_or_default()))
+            .collect())
+    }
+
+    /// Set or clear the comma-separated process match rule for auto-switching.
+    async fn set_profile_app_match(
+        &self,
+        name: String,
+        pattern: String,
+    ) -> Result<(), zbus::fdo::Error> {
+        self.profiles
+            .set_app_match(&name, &pattern)
+            .map(|_| ())
+            .map_err(zbus::fdo::Error::InvalidArgs)
+    }
+
     /// Accept live PipeWire volume/mute state from the user-session tray helper
     /// when the daemon runs as a root system service.
     async fn report_volume(&self, pct: u8, muted: bool) {

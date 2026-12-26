@@ -17,6 +17,9 @@ pub struct Profile {
     pub brightness: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bindings: Option<BindingsConfig>,
+    /// Comma-separated case-insensitive process names for auto-profile switching.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_match: Option<String>,
 }
 
 /// JSON-backed profile store. The file is created on first save.
@@ -82,13 +85,18 @@ impl ProfileStore {
         }
         let parsed =
             EffectSpec::parse(effect).ok_or_else(|| format!("unknown effect spec '{effect}'"))?;
+        let mut profiles = self.load()?;
+        let existing_app_match = profiles
+            .iter()
+            .find(|p| p.name == name)
+            .and_then(|p| p.app_match.clone());
         let profile = Profile {
             name: name.to_string(),
             effect: parsed.name(),
             brightness,
             bindings,
+            app_match: existing_app_match,
         };
-        let mut profiles = self.load()?;
         match profiles.iter_mut().find(|p| p.name == profile.name) {
             Some(existing) => *existing = profile.clone(),
             None => profiles.push(profile.clone()),
@@ -96,6 +104,27 @@ impl ProfileStore {
         profiles.sort_by_key(|p| p.name.to_lowercase());
         self.save_all(&profiles)?;
         Ok(profile)
+    }
+
+    /// Set or clear the comma-separated process match pattern for auto-switching.
+    pub fn set_app_match(&self, name: &str, pattern: &str) -> Result<Option<String>, String> {
+        let trimmed = pattern.trim();
+        if trimmed.chars().count() > 200 {
+            return Err("app match pattern is too long (max 200 characters)".into());
+        }
+        let next = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        let mut profiles = self.load()?;
+        let profile = profiles
+            .iter_mut()
+            .find(|p| p.name == name)
+            .ok_or_else(|| format!("no profile named '{name}'"))?;
+        profile.app_match = next.clone();
+        self.save_all(&profiles)?;
+        Ok(next)
     }
 
     pub fn get(&self, name: &str) -> Result<Profile, String> {
@@ -169,6 +198,48 @@ pub fn parse_ckb_profile(contents: &str) -> Result<(String, u8), String> {
     let parsed = EffectSpec::parse(&spec)
         .ok_or_else(|| "imported .ckb entries could not be parsed".to_string())?;
     Ok((parsed.name(), 3))
+}
+
+/// Return `true` if any running process name in `procs` (lowercased) matches a
+/// token in the comma-separated `pattern`. Handles Linux `/proc/<pid>/comm`'s
+/// 15-character truncation.
+pub fn matches_running_processes(pattern: &str, procs: &[String]) -> bool {
+    for raw in pattern.split(',') {
+        let tok = raw.trim().to_ascii_lowercase();
+        if tok.is_empty() {
+            continue;
+        }
+        let truncated = if tok.len() > 15 { &tok[..15] } else { "" };
+        if procs
+            .iter()
+            .any(|p| p == &tok || (!truncated.is_empty() && p == truncated))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Scan `/proc/<pid>/comm` and return lowercased names of running processes.
+pub fn list_running_process_names() -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let s = name.to_string_lossy();
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
+            let trimmed = comm.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() {
+                out.push(trimmed);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -257,5 +328,40 @@ d=ffff00
             .unwrap();
         assert_eq!(store.get("Game").unwrap().bindings, Some(cfg));
         let _ = fs::remove_dir_all(store.path().parent().unwrap());
+    }
+
+    #[test]
+    fn app_match_persists_and_is_preserved_on_upsert() {
+        let store = temp_store("appmatch");
+        store.upsert("Gaming", "rainbow", 3).unwrap();
+        assert_eq!(
+            store.set_app_match("Gaming", " cs2, dota2 ").unwrap(),
+            Some("cs2, dota2".to_string())
+        );
+        // Re-saving the same profile keeps its app_match rule.
+        store.upsert("Gaming", "static:#00ff00", 2).unwrap();
+        assert_eq!(
+            store.get("Gaming").unwrap().app_match.as_deref(),
+            Some("cs2, dota2")
+        );
+        // Clearing with whitespace sets it back to None.
+        assert_eq!(store.set_app_match("Gaming", "   ").unwrap(), None);
+        assert_eq!(store.get("Gaming").unwrap().app_match, None);
+        assert!(store.set_app_match("Missing", "cs2").is_err());
+        let _ = fs::remove_dir_all(store.path().parent().unwrap());
+    }
+
+    #[test]
+    fn matches_running_processes_handles_lists_and_truncation() {
+        let procs = vec![
+            "cs2".to_string(),
+            "code".to_string(),
+            "verylongappname".to_string(),
+        ];
+        assert!(matches_running_processes("CS2", &procs));
+        assert!(matches_running_processes("firefox, code , vim", &procs));
+        assert!(matches_running_processes("VeryLongAppNameBinary", &procs));
+        assert!(!matches_running_processes("dota2, blender", &procs));
+        assert!(!matches_running_processes("   ,  ", &procs));
     }
 }

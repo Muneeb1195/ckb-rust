@@ -313,6 +313,105 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // App-aware auto-profile switching: polls /proc/<pid>/comm every 2s only
+    // when at least one saved profile defines an `app_match` rule.
+    if engine_enabled {
+        if let Some(primary) = primary_engine.clone() {
+            let router_auto = router.clone();
+            let tx_auto = state_tx.clone();
+            let stop_auto = shutdown_flag.clone();
+            tokio::spawn(async move {
+                let store = ProfileStore::user_default();
+                let mut active_auto: Option<String> = None;
+                let mut saved_before_auto: Option<(String, u8)> = None;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    if stop_auto.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    let Ok(profiles) = store.load() else {
+                        continue;
+                    };
+                    let has_rules = profiles
+                        .iter()
+                        .any(|p| p.app_match.as_deref().is_some_and(|s| !s.trim().is_empty()));
+                    if !has_rules {
+                        if let Some((prev_eff, prev_pct)) = saved_before_auto.take() {
+                            active_auto = None;
+                            let p_restore = primary.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                if let Some(spec) =
+                                    ckb_rust_daemon::engine::EffectSpec::parse(&prev_eff)
+                                {
+                                    let _ = p_restore.set(spec);
+                                    let _ = p_restore.brightness_percent(prev_pct);
+                                }
+                            })
+                            .await;
+                            let _ = tx_auto.send(());
+                        }
+                        continue;
+                    }
+                    let procs = tokio::task::spawn_blocking(
+                        ckb_rust_daemon::profiles::list_running_process_names,
+                    )
+                    .await
+                    .unwrap_or_default();
+                    let matched = profiles.into_iter().find(|p| {
+                        p.app_match.as_deref().is_some_and(|pat| {
+                            ckb_rust_daemon::profiles::matches_running_processes(pat, &procs)
+                        })
+                    });
+                    match matched {
+                        Some(profile) => {
+                            if active_auto.as_deref() != Some(&profile.name) {
+                                if active_auto.is_none() {
+                                    saved_before_auto = Some((
+                                        primary.current(),
+                                        primary.current_brightness_percent(),
+                                    ));
+                                }
+                                if let Some(spec) =
+                                    ckb_rust_daemon::engine::EffectSpec::parse(&profile.effect)
+                                {
+                                    let p_apply = primary.clone();
+                                    let bright = profile.brightness;
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        let _ = p_apply.brightness(bright);
+                                        let _ = p_apply.set(spec);
+                                    })
+                                    .await;
+                                    if let (Some(r), Some(cfg)) = (&router_auto, profile.bindings) {
+                                        let _ = r.apply_config(cfg);
+                                    }
+                                    active_auto = Some(profile.name);
+                                    let _ = tx_auto.send(());
+                                }
+                            }
+                        }
+                        None => {
+                            if active_auto.take().is_some() {
+                                if let Some((prev_eff, prev_pct)) = saved_before_auto.take() {
+                                    let p_restore = primary.clone();
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        if let Some(spec) =
+                                            ckb_rust_daemon::engine::EffectSpec::parse(&prev_eff)
+                                        {
+                                            let _ = p_restore.set(spec);
+                                            let _ = p_restore.brightness_percent(prev_pct);
+                                        }
+                                    })
+                                    .await;
+                                    let _ = tx_auto.send(());
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
     let shutdown = Arc::new(tokio::sync::Notify::new());
     if !system_mode && !args.iter().any(|a| a == "--no-tray") {
         let device_name = attached
