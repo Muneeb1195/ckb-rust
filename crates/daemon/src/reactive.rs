@@ -143,8 +143,18 @@ impl Drop for ReactiveState {
 }
 
 /// Find the keyboard's evdev event node. Prefers Corsair devices, then any
-/// device whose name mentions a keyboard.
+/// non-virtual device whose name mentions a keyboard.
 pub fn find_keyboard_event() -> Option<std::path::PathBuf> {
+    find_keyboard_event_inner(false)
+}
+
+/// Find a physical Corsair keyboard's evdev event node, never falling back to
+/// non-Corsair or virtual keyboards (such as our own uinput device).
+pub fn find_corsair_keyboard_event() -> Option<std::path::PathBuf> {
+    find_keyboard_event_inner(true)
+}
+
+fn find_keyboard_event_inner(corsair_only: bool) -> Option<std::path::PathBuf> {
     let mut entries: Vec<(u32, std::path::PathBuf)> = Vec::new();
     for entry in fs::read_dir("/sys/class/input").ok()?.flatten() {
         let name = entry.file_name();
@@ -162,6 +172,9 @@ pub fn find_keyboard_event() -> Option<std::path::PathBuf> {
         let device_name = fs::read_to_string(sys.join("device/name"))
             .unwrap_or_default()
             .to_lowercase();
+        if device_name.contains("ckb-rust") || device_name.contains("virtual") {
+            continue;
+        }
         let node = std::path::PathBuf::from(format!(
             "/dev/input/{}",
             sys.file_name().unwrap_or_default().to_string_lossy()
@@ -169,7 +182,7 @@ pub fn find_keyboard_event() -> Option<std::path::PathBuf> {
         if device_name.contains("corsair") && device_name.contains("keyboard") {
             return Some(node);
         }
-        if fallback.is_none() && device_name.contains("keyboard") {
+        if !corsair_only && fallback.is_none() && device_name.contains("keyboard") {
             fallback = Some(node);
         }
     }

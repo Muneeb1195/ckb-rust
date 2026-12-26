@@ -538,6 +538,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Ok(mut stream) = proxy.receive_signal("PrepareForSleep").await else {
                 return;
             };
+            let acquire_sleep_lock = || async {
+                proxy
+                    .call::<_, _, zbus::zvariant::OwnedFd>(
+                        "Inhibit",
+                        &(
+                            "sleep",
+                            "ckb-rust-daemon",
+                            "Restore Corsair hardware mode before sleep",
+                            "delay",
+                        ),
+                    )
+                    .await
+                    .ok()
+            };
+            let mut sleep_lock: Option<zbus::zvariant::OwnedFd> = acquire_sleep_lock().await;
+            if sleep_lock.is_some() {
+                println!("power: acquired systemd-logind sleep delay inhibitor");
+            }
             let mut saved_states: Vec<(ckb_rust_daemon::engine::EngineHandle, String, u8)> =
                 Vec::new();
             while let Some(msg) = ckb_rust_daemon::config::next_stream_item(&mut stream).await {
@@ -567,9 +585,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     })
                     .await;
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    // Release the delay lock last so logind only enters S3 after
+                    // the keyboard is safely back in hardware mode.
+                    drop(sleep_lock.take());
                     println!("power: prepared for sleep (released grab, restored hardware mode)");
                 } else {
-                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    sleep_lock = acquire_sleep_lock().await;
+                    let reset_count = tokio::task::spawn_blocking(reset_corsair_usb_devices)
+                        .await
+                        .unwrap_or(0);
+                    if reset_count > 0 {
+                        for _ in 0..25 {
+                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                            if ckb_rust_daemon::reactive::find_corsair_keyboard_event().is_some() {
+                                break;
+                            }
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    } else {
+                        tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                    }
                     if !no_grab {
                         if let Some(ref r) = router_pw {
                             if let Some(g) = r.start_evdev_grab() {
@@ -615,4 +651,56 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         handle.shutdown();
     }
     Ok(())
+}
+
+/// Toggle sysfs `authorized` `0 -> 1` on attached Corsair USB devices (`1b1c:*`)
+/// after S3 wake to clear firmware `-EOVERFLOW` (`-75`) IRQ storms without a
+/// physical replug.
+fn reset_corsair_usb_devices() -> usize {
+    let Ok(entries) = std::fs::read_dir("/sys/bus/usb/devices") else {
+        return 0;
+    };
+    let mut targets = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(vid) = std::fs::read_to_string(path.join("idVendor")) else {
+            continue;
+        };
+        if !vid.trim().eq_ignore_ascii_case("1b1c") {
+            continue;
+        }
+        let auth = path.join("authorized");
+        if !auth.exists() {
+            continue;
+        }
+        let pid = std::fs::read_to_string(path.join("idProduct"))
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        targets.push((path, auth, pid));
+    }
+    if targets.is_empty() {
+        return 0;
+    }
+    let mut reset = 0usize;
+    let mut deauthorized = Vec::new();
+    for (path, auth, pid) in targets {
+        if std::fs::write(&auth, "0").is_ok() {
+            deauthorized.push((path, auth, pid));
+        }
+    }
+    if deauthorized.is_empty() {
+        return 0;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    for (path, auth, pid) in deauthorized {
+        if std::fs::write(&auth, "1").is_ok() {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            println!("power: reset Corsair USB device {name} (1b1c:{pid})");
+            reset += 1;
+        }
+    }
+    reset
 }

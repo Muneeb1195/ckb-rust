@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::config;
 use crate::engine::{EffectSpec, EngineHandle, Indicators};
 use crate::profiles::ProfileStore;
-use crate::reactive::find_keyboard_event;
+use crate::reactive::find_corsair_keyboard_event;
 use crate::uinput::{
     system_action_key_code, UinputEmitter, EVIOCGRAB, EV_KEY, KEY_EQUAL, KEY_LEFTALT, KEY_LEFTCTRL,
     KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_MINUS, KEY_RIGHTMETA, KEY_TAB,
@@ -712,7 +712,7 @@ impl InputRouter {
 
     /// Safely grab the keyboard's evdev node ONLY after opening `/dev/uinput`.
     pub fn start_evdev_grab(self: &Arc<Self>) -> Option<GrabGuard> {
-        let Some(path) = find_keyboard_event() else {
+        let Some(path) = find_corsair_keyboard_event() else {
             eprintln!("input: no keyboard evdev node found for grab");
             return None;
         };
@@ -760,7 +760,7 @@ impl InputRouter {
                     if stop_bg.load(Ordering::Relaxed) {
                         break;
                     }
-                    if let Some(new_path) = find_keyboard_event() {
+                    if let Some(new_path) = find_corsair_keyboard_event() {
                         if let Ok(nf) = OpenOptions::new()
                             .read(true)
                             .custom_flags(libc::O_NONBLOCK)
